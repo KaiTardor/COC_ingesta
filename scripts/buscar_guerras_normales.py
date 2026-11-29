@@ -16,6 +16,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+BASE = os.getenv(
+    'COC_API_BASE_URL',
+    'https://api.clashofclans.com/v1'
+).rstrip('/')
 
 def clan_tags(groups_file, month):
     tags = set()
@@ -50,7 +54,7 @@ def fetch_json(url, token):
 
 
 def warlog(tag, token):
-    url = f"https://api.clashofclans.com/v1/clans/{quote(tag, safe='')}/warlog"
+    url = f"{BASE}/clans/{quote(tag, safe='')}/warlog"
     params = {"limit": 50}
     seen_cursors = set()
     while True:
