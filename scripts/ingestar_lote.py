@@ -1,4 +1,5 @@
-"""Valida, registra y carga lotes cerrados de Clash of Clans."""
+"""Valida, cierra y transfiere lotes de Clash of Clans a Databricks."""
+
 import argparse
 import fcntl
 import hashlib
@@ -6,42 +7,58 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
-import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
 FILES = {
     "cwl": {
-        "groups.ndjson": "CWL_GROUPS_RAW",
-        "wars.ndjson": "CWL_WARS_RAW",
+        "groups.ndjson": "cwl_groups_raw",
+        "wars.ndjson": "cwl_wars_raw",
     },
     "normales": {
-        "guerras_normales.ndjson": "NORMAL_WARS_RAW",
-        "normal_war_coverage.ndjson": "NORMAL_WAR_COVERAGE_RAW",
+        "guerras_normales.ndjson": "normal_wars_raw",
+        "normal_war_coverage.ndjson": "normal_war_coverage_raw",
     },
 }
+
+CATALOG = os.getenv("COC_DATABRICKS_CATALOG", "dev_coc")
 
 
 def inventory(folder, season, batch, kind):
     files = {}
+
     for name in FILES[kind]:
         digest = hashlib.sha256()
         rows = 0
+
         with (folder / name).open("rb") as stream:
-            for line in stream:
+            for number, line in enumerate(stream, 1):
                 digest.update(line)
+
                 if not line.strip():
                     continue
+
                 record = json.loads(line)
+
                 if record["season"] != season:
-                    raise ValueError(f"{name}, línea {rows + 1}: temporada inesperada")
+                    raise ValueError(
+                        f"{name}, línea {number}: temporada inesperada"
+                    )
+
                 rows += 1
-        files[name] = {"sha256": digest.hexdigest(), "rows": rows}
-    return {"season": season, "batch": batch, "kind": kind, "files": files}
+
+        files[name] = {
+            "sha256": digest.hexdigest(),
+            "rows": rows,
+        }
+
+    return {
+        "season": season,
+        "batch": batch,
+        "kind": kind,
+        "files": files,
+    }
 
 
 @contextmanager
@@ -51,173 +68,164 @@ def single_runner():
         yield
 
 
-def load_file(cursor, stage, ledger, folder, manifest, name, table):
-    season, batch = manifest["season"], manifest["batch"]
-    expected = manifest["files"][name]
-    key = f"{season}/{batch}/{name}"
+def local_sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
-    cursor.execute(
-        f"select sha256, rows_loaded from {ledger} where file_key = %s",
-        (key,),
-    )
-    previous = cursor.fetchall()
-    if previous:
-        if previous != [(expected["sha256"], expected["rows"])]:
-            raise ValueError(f"Conflicto con el registro de carga: {key}")
-        print(f"Ya cargado: {key}")
-        return
 
-    # Verifica que la copia local conserva el hash del manifiesto.
+def remote_sha256(client, path):
+    from databricks.sdk.errors import NotFound
+
+    digest = hashlib.sha256()
+
+    try:
+        with client.files.download(path).contents as stream:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+
+    except NotFound:
+        return None
+
+    return digest.hexdigest()
+
+
+def upload_file(client, source, destination, expected_hash):
     with tempfile.TemporaryDirectory() as temp:
-        snapshot = Path(temp) / name
-        shutil.copyfile(folder / name, snapshot)
-        with snapshot.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected["sha256"]:
-                raise ValueError(f"El fichero cambió: {name}")
+        snapshot = Path(temp) / source.name
+        shutil.copyfile(source, snapshot)
 
-        path = f"@{stage}/{season}/{batch}/{expected['sha256']}"
-        staged_name = f"{name}.gz"
-        if expected["rows"]:
-            cursor.execute(
-                f"put 'file://{snapshot}' {path}/ "
-                "auto_compress=true overwrite=false"
-            )
+        if local_sha256(snapshot) != expected_hash:
+            raise ValueError(f"El fichero local cambió: {source}")
 
-        cursor.execute("begin")
-        try:
-            if expected["rows"]:
-                cursor.execute(
-                    f"copy into {table} (record) from (select $1 from {path}/) "
-                    f"files=('{staged_name}') "
-                    "file_format=(type=json compression=gzip) "
-                    "on_error=abort_statement"
+        previous_hash = remote_sha256(client, destination)
+
+        if previous_hash is not None:
+            if previous_hash != expected_hash:
+                raise ValueError(
+                    f"Conflicto con el fichero remoto: {destination}"
                 )
-                result = cursor.fetchall()
-                if (
-                    len(result) != 1
-                    or result[0][1] != "LOADED"
-                    or result[0][3] != expected["rows"]
-                ):
-                    raise ValueError(f"Comprobar COPY de {key}: {result}")
 
-            cursor.execute(
-                f"insert into {ledger} (file_key, sha256, rows_loaded) values (%s, %s, %s)",
-                (key, expected["sha256"], expected["rows"]),
-            )
-            cursor.execute("commit")
-        except Exception:
-            cursor.execute("rollback")
-            raise
-
-    print(f"Cargado: {key} ({expected['rows']} filas)")
-
-
-def build_models(manifest):
-    host = os.environ.get("DBT_CLOUD_HOST")
-    if not host:
-        subprocess.run(
-            ["dbt", "build"],
-            cwd=Path(__file__).resolve().parents[1],
-            check=True,
-        )
-        return
-
-    endpoint = urlsplit(host)
-    if endpoint.scheme != "https" or not endpoint.hostname or endpoint.path.strip("/"):
-        raise ValueError("DBT_CLOUD_HOST debe ser la URL HTTPS de tu instancia")
-
-    account = int(os.environ["DBT_CLOUD_ACCOUNT_ID"])
-    job = int(os.environ["DBT_CLOUD_JOB_ID"])
-    base = f"{host.rstrip('/')}/api/v2/accounts/{account}"
-    headers = {
-        "Authorization": "Token " + os.environ["DBT_CLOUD_TOKEN"],
-        "Content-Type": "application/json",
-    }
-
-    def request(path, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        req = Request(base + path, data=data, headers=headers)
-        with urlopen(req, timeout=60) as response:
-            return json.load(response)["data"]
-
-    cause = f"Ingesta COC {manifest['season']}/{manifest['batch']}"
-    run_id = request(f"/jobs/{job}/run/", {"cause": cause})["id"]
-    print(f"dbt Cloud run {run_id}", flush=True)
-    while True:
-        run = request(f"/runs/{run_id}/")
-        if run["status"] == 10:
+            print(f"Ya transferido: {destination}", flush=True)
             return
-        if run["status"] in (20, 30):
-            raise RuntimeError(f"dbt Cloud run {run_id}: {run['status']}")
-        time.sleep(15)
+
+        client.files.upload_from(
+            destination,
+            str(snapshot),
+            overwrite=False,
+        )
+
+        uploaded_hash = remote_sha256(client, destination)
+
+        if uploaded_hash != expected_hash:
+            raise ValueError(
+                f"Error de integridad remota: {destination}"
+            )
+
+        print(f"Transferido y verificado: {destination}", flush=True)
 
 
-def ingest(folder, manifest, schema="BRONZE", *, only_load=False):
-    import snowflake.connector
+def upload_batch(folder, manifest):
+    from databricks.sdk import WorkspaceClient
 
-    database = os.environ["DBT_COC_BRONZE_DB"]
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database):
-        raise ValueError("Nombre de base Bronze no válido")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", CATALOG):
+        raise ValueError("Nombre de catálogo no válido")
 
-    prefix = f"{database}.{schema}."
-    ledger = prefix + "COC_LOAD_FILES"
-    stage = prefix + "COC_BATCH_STAGE"
+    client = WorkspaceClient()
 
-    with snowflake.connector.connect(
-        connection_name=os.environ["COC_SNOWFLAKE_CONNECTION"]
-    ) as conn:
-        with conn.cursor() as cursor:
-            if schema.upper() != "BRONZE":
-                cursor.execute(f"create stage if not exists {stage}")
-                cursor.execute(
-                    f"create table if not exists {ledger} "
-                    "(file_key varchar, sha256 varchar, rows_loaded number, "
-                    "loaded_at timestamp_tz default current_timestamp())"
-                )
+    season = manifest["season"]
+    batch = manifest["batch"]
+    root = f"/Volumes/{CATALOG}/landing/raw_files"
 
-            for name, table in FILES[manifest["kind"]].items():
-                load_file(cursor, stage, ledger, folder, manifest, name, prefix + table)
+    season_path = f"{root}/{season}"
+    batch_path = f"{season_path}/{batch}"
 
-    if not only_load:
-        build_models(manifest)
+    client.files.create_directory(season_path)
+    client.files.create_directory(batch_path)
+
+    manifest_path = folder / "manifest_ingesta.json"
+    manifest_hash = local_sha256(manifest_path)
+    remote_manifest = f"{batch_path}/manifest_ingesta.json"
+
+    previous_manifest_hash = remote_sha256(client, remote_manifest)
+
+    if (
+        previous_manifest_hash is not None
+        and previous_manifest_hash != manifest_hash
+    ):
+        raise ValueError(f"Conflicto con el manifiesto remoto: {batch_path}")
+
+    for name, metadata in manifest["files"].items():
+        upload_file(
+            client,
+            folder / name,
+            f"{batch_path}/{name}",
+            metadata["sha256"],
+        )
+
+    # El manifiesto se publica después de verificar los datos.
+    upload_file(
+        client,
+        manifest_path,
+        remote_manifest,
+        manifest_hash,
+    )
+
+    print(f"Lote disponible en Landing: {batch_path}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["cerrar", "verificar", "cargar"])
+
+    parser.add_argument(
+        "action",
+        choices=["cerrar", "verificar", "subir"],
+    )
+
     parser.add_argument("folder", type=Path)
     parser.add_argument("season")
     parser.add_argument("batch")
     parser.add_argument("kind", choices=FILES)
-    parser.add_argument("--schema", default="BRONZE", help="Esquema de destino en Snowflake")
-    parser.add_argument("--solo-carga", action="store_true", help="Cargar el lote sin ejecutar dbt")
+
     args = parser.parse_args()
 
     if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", args.season):
         parser.error("La temporada debe tener formato AAAA-MM")
+
     if not re.fullmatch(r"lote_[0-9]+", args.batch):
         parser.error("El identificador debe seguir el formato lote_002")
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", args.schema):
-        parser.error("Nombre de esquema no válido")
-    if args.action == "cargar" and args.schema.upper() != "BRONZE" and not args.solo_carga:
-        parser.error("Usa --solo-carga al cargar en un esquema distinto de BRONZE")
 
     with single_runner():
         folder = args.folder.resolve()
         path = folder / "manifest_ingesta.json"
-        manifest = inventory(folder, args.season, args.batch, args.kind)
+
+        manifest = inventory(
+            folder,
+            args.season,
+            args.batch,
+            args.kind,
+        )
 
         if args.action == "cerrar" and not path.exists():
-            with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as stream:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=folder,
+                delete=False,
+                encoding="utf-8",
+            ) as stream:
                 json.dump(manifest, stream, indent=2)
+
             os.replace(stream.name, path)
 
-        if json.loads(path.read_text()) != manifest:
+        if not path.exists():
+            raise ValueError("El lote todavía no está cerrado")
+
+        if json.loads(path.read_text(encoding="utf-8")) != manifest:
             raise ValueError("El contenido difiere del manifiesto cerrado")
 
         print(json.dumps(manifest, indent=2))
-        if args.action == "cargar":
-            ingest(folder, manifest, args.schema, only_load=args.solo_carga)
+
+        if args.action == "subir":
+            upload_batch(folder, manifest)
 
 
 if __name__ == "__main__":
