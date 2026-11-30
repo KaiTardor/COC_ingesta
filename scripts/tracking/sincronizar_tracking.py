@@ -11,7 +11,7 @@ from scripts.common.config import (
     TRACKING_DAYS,
 )
 
-from scripts.tracking.gestionar_tracking import execute_sql
+from scripts.common.databricks import execute_sql
 
 
 def build_source():

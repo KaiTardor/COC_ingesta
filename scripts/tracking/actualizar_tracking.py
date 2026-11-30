@@ -18,7 +18,7 @@ from scripts.common.config import (
     WAR_END_MARGIN,
 )
 
-from scripts.tracking.gestionar_tracking import execute_sql
+from scripts.common.databricks import execute_sql
 
 from scripts.common.files import read_json
 

@@ -10,7 +10,7 @@ from scripts.common.config import (
     USER_TRACKING_DAYS,
 )
 
-from scripts.tracking.gestionar_tracking import execute_sql
+from scripts.common.databricks import execute_sql
 
 from scripts.common.api import normalize_tag
 
