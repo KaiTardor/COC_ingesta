@@ -63,7 +63,6 @@ def validate_catalog(catalog):
     return seen
 
 
-
 import os
 import random
 import string
@@ -74,14 +73,15 @@ from itertools import chain
 from itertools import islice
 from scripts.common.config import BASE
 
+from scripts.common.api import get_token
+
 class BudgetExceeded(Exception): pass
 class NotFound(Exception): pass
 
 
 class Client:
     def __init__(self, budget, delay):
-        token = os.environ.get('COC_API_TOKEN', '').strip()
-        if not token: raise ValueError('Set COC_API_TOKEN in your environment')
+        token = get_token(interactive=False)
         try:
             import requests
         except ImportError as exc:

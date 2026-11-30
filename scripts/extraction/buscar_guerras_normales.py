@@ -4,17 +4,13 @@
 
 import argparse
 import json
-import os
 import sys
 
 from datetime import datetime, timezone
-from getpass import getpass
 from pathlib import Path
 from random import Random
-from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
 from scripts.common.config import BASE
 
 from scripts.common.files import (
@@ -24,75 +20,8 @@ from scripts.common.files import (
     lock_root,
 )
 
-
-def clan_tags(groups_file, month):
-    tags = set()
-
-    with groups_file.open(
-        encoding="utf-8-sig"
-    ) as records:
-
-        for line in records:
-            if not line.strip():
-                continue
-
-            record = json.loads(line)
-
-            if record.get("season") != month:
-                continue
-
-            for clan in record["payload"]["clans"]:
-                tag = (
-                    clan["tag"]
-                    .strip()
-                    .upper()
-                    .lstrip("#")
-                )
-
-                if (
-                    not tag
-                    or not tag.isascii()
-                    or not tag.isalnum()
-                ):
-                    raise ValueError(
-                        f"Tag de clan no válido: {clan['tag']!r}"
-                    )
-
-                tags.add("#" + tag)
-
-    return sorted(tags)
-
-
-def fetch_json(url, token):
-    request = Request(
-        url,
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
-    )
-
-    for attempt in range(4):
-        try:
-            with urlopen(
-                request,
-                timeout=20,
-            ) as response:
-                return json.load(response)
-
-        except HTTPError as error:
-            if (
-                attempt == 3
-                or error.code not in {
-                    429, 500, 502, 503, 504
-                }
-            ):
-                raise
-
-        except (URLError, TimeoutError):
-            if attempt == 3:
-                raise
-
-        sleep(2 ** attempt)
+from scripts.common.api import fetch_json, get_token
+from scripts.common.clans import clan_tags
 
 
 def warlog(tag, token):
@@ -554,15 +483,10 @@ def main():
             "--refresh requiere --root"
         )
 
-    token = (
-        os.environ.get("COC_API_TOKEN")
-        or getpass("Token API: ")
-    ).strip()
-
-    if not token:
-        parser.error(
-            "Introduce un token o define COC_API_TOKEN"
-        )
+    try:
+        token = get_token()
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.root is not None:
         try:

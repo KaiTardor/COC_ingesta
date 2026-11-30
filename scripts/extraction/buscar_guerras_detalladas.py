@@ -5,11 +5,9 @@
 import argparse
 import hashlib
 import json
-import os
 import sys
 
 from datetime import datetime, timezone
-from getpass import getpass
 from pathlib import Path
 from time import sleep
 from urllib.error import HTTPError, URLError
@@ -22,10 +20,8 @@ from scripts.common.files import (
     write_json_atomically,
 )
 
-from scripts.extraction.buscar_guerras_normales import (
-    clan_tags,
-    fetch_json,
-)
+from scripts.common.api import fetch_json, get_token
+from scripts.common.clans import clan_tags
 
 
 def utc_now():
@@ -329,15 +325,10 @@ def main():
             "No se encontraron clanes"
         )
 
-    token = (
-        os.getenv("COC_API_TOKEN")
-        or getpass("Token API: ")
-    ).strip()
-
-    if not token:
-        parser.error(
-            "Token no disponible"
-        )
+    try:
+        token = get_token()
+    except ValueError as error:
+        parser.error(str(error))
 
     results = []
 

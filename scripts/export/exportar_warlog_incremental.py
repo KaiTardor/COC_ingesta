@@ -11,7 +11,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from scripts.extraction.buscar_guerras_normales import (
+from scripts.common.files import (
     lock_root,
     read_json,
 )

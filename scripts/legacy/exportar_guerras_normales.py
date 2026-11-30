@@ -13,10 +13,11 @@ from scripts.common.files import (
     read_json,
 )
 
+from scripts.common.api import normalize_tag
+
+
 def normalizar_tag(tag):
-    if not isinstance(tag, str) or not tag.startswith("#") or not tag[1:].isascii() or not tag[1:].isalnum():
-        raise ValueError(f"Tag no válido: {tag!r}")
-    return tag.upper()
+    return normalize_tag(tag, require_prefix=True)
 
 
 def fila_exportada(registro, clan, mes, origen):

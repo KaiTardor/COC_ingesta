@@ -12,16 +12,7 @@ from scripts.common.config import (
 
 from scripts.tracking.gestionar_tracking import execute_sql
 
-
-def normalize_tag(value):
-    tag = value.strip().upper().lstrip("#")
-
-    if not re.fullmatch(r"[0289PYLQGRJCUV]+", tag):
-        raise ValueError(
-            f"Tag de clan no válido: {value}"
-        )
-
-    return "#" + tag
+from scripts.common.api import normalize_tag
 
 
 def build_merge(tag, manual=False):
@@ -31,7 +22,7 @@ def build_merge(tag, manual=False):
     ):
         raise ValueError("Catálogo no válido")
 
-    tag = normalize_tag(tag)
+    tag = normalize_tag(tag, strict=True)
 
     source = "MANUAL" if manual else "USER"
     manual_sql = "true" if manual else "false"
@@ -130,7 +121,7 @@ def build_merge(tag, manual=False):
 
 
 def activate_clan(tag, manual=False, execute=False):
-    tag = normalize_tag(tag)
+    tag = normalize_tag(tag, strict=True)
 
     statement = build_merge(
         tag,
