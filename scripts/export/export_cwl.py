@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export a local CWL capture as two NDJSON files for Snowflake Bronze."""
+"""Export a local CWL capture as two NDJSON files for Databricks Bronze."""
 
 import argparse
 import json
@@ -19,7 +19,7 @@ def write_record(stream, record):
     stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def export(root, batch_name):
+def export(root, batch_name=None, run_id=None):
     manifest = read_json(root / "manifest.json")
     index = read_json(root / "guerras_index.json")
     season = manifest["season"]
@@ -35,6 +35,7 @@ def export(root, batch_name):
         season,
         "cwl",
         batch=batch_name,
+        run_id=run_id,
     ) as (batch, output):
         with (batch / "groups.ndjson").open("w", encoding="utf-8") as groups, (
             batch / "wars.ndjson"
@@ -107,6 +108,8 @@ def export(root, batch_name):
     for name, count in sorted(counts.items()):
         print(f"  {name}: {count} grupos")
 
+    return output
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -117,7 +120,7 @@ def main():
         parser.error("--batch solo admite letras, números, guiones y guiones bajos")
     try:
         with single_runner():
-            with lock_root(args.root):
+            with lock_root(args.root, name=".capture.lock"):
                 export(args.root.resolve(), args.batch)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         parser.exit(1, f"Error de exportación: {exc}\n")

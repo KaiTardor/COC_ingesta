@@ -690,3 +690,39 @@ def retry_dbt_attempt(run_id):
     """))
 
     return attempt + 1
+
+
+def extend_run_seasons(run_id, seasons):
+    run = get_run(run_id)
+
+    if run["stage"] != "STARTED":
+        raise RuntimeError(
+            "Solo se pueden ampliar temporadas durante la extracción"
+        )
+
+    if run["status"] != "RUNNING":
+        raise RuntimeError("Ciclo no activo")
+
+    seasons = sorted(
+        set(run["seasons"]) | set(seasons)
+    )
+
+    for season in seasons:
+        validate_season(season)
+
+    values = ", ".join(
+        literal(season)
+        for season in seasons
+    )
+
+    require_one(execute_sql(f"""
+        update {RUNS}
+        set
+            seasons = array({values}),
+            updated_at = current_timestamp()
+        where run_id = {literal(run_id)}
+            and stage = 'STARTED'
+            and status = 'RUNNING'
+    """))
+
+    return seasons

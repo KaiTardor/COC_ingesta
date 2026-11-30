@@ -6,7 +6,6 @@ import sys
 
 from uuid import uuid4
 
-from scripts.orchestration.checkpoints import checkpoint
 
 from scripts.common.calendar import months_to_process
 
@@ -134,7 +133,7 @@ def clan_captured(root, months, tag):
     return len(timestamps) == 1
 
 
-def extract_cycle(context, stop_after=None):
+def extract_cycle(context):
     root = resolve_data_path(
         context["capture_root"]
     )
@@ -184,16 +183,11 @@ def extract_cycle(context, stop_after=None):
                 "Límite de peticiones API alcanzado"
             )
 
-        if index == 2:
-            checkpoint(
-                "PARTIAL_EXTRACTION",
-                stop_after,
-            )
 
     return len(clans)
 
 
-def export_cycle(context, stop_after=None):
+def export_cycle(context):
     run_id = context["run_id"]
 
     root = resolve_data_path(
@@ -226,10 +220,6 @@ def export_cycle(context, stop_after=None):
                 )
 
             if folder is not None:
-                checkpoint(
-                    "BATCH_PUBLISHED",
-                    stop_after,
-                )
 
                 register_batch(
                     run_id,
@@ -292,7 +282,6 @@ def sync_tracking():
 def process_cycle(
     run_id,
     retry_failed=False,
-    stop_after=None,
 ):
     run = get_run(run_id)
 
@@ -324,7 +313,7 @@ def process_cycle(
         run = get_run(run_id)
 
         if run["stage"] == "STARTED":
-            count = extract_cycle(context, stop_after)
+            count = extract_cycle(context)
 
             advance_run(
                 run_id,
@@ -332,21 +321,19 @@ def process_cycle(
                 clans_queried=count,
             )
 
-            checkpoint("EXTRACTED", stop_after)
 
         error_stage = "EXPORT"
 
         run = get_run(run_id)
 
         if run["stage"] == "EXTRACTED":
-            export_cycle(context, stop_after)
+            export_cycle(context)
 
             advance_run(
                 run_id,
                 "EXPORTED",
             )
 
-            checkpoint("EXPORTED", stop_after)
 
     except Exception as error:
         fail_run(
@@ -361,10 +348,8 @@ def process_cycle(
     recover_cycle(
         run_id,
         retry_failed=retry_failed,
-        stop_after=stop_after,
     )
 
-    checkpoint("DBT_BUILT", stop_after)
 
     error_stage = "TRACKING"
 
@@ -415,19 +400,6 @@ def main():
         action="store_true",
     )
 
-    parser.add_argument(
-        "--stop-after",
-        choices=[
-            "PARTIAL_EXTRACTION",
-            "BATCH_PUBLISHED",
-            "BRONZE_SUBMITTED",
-            "EXTRACTED",
-            "EXPORTED",
-            "BRONZE_LOADED",
-            "DBT_BUILT",
-        ],
-        help="Interrupción controlada para pruebas",
-    )
 
     args = parser.parse_args()
 
@@ -462,7 +434,6 @@ def main():
                     process_cycle(
                         run["run_id"],
                         retry_failed=args.retry_failed,
-                        stop_after=args.stop_after,
                     )
 
                 else:
@@ -504,7 +475,6 @@ def main():
             process_cycle(
                 run_id,
                 retry_failed=args.retry_failed,
-                stop_after=args.stop_after,
             )
 
     except Exception as error:

@@ -64,13 +64,13 @@ def write_ndjson(path, rows):
 
 
 @contextmanager
-def lock_root(root):
+def lock_root(root, name=".extraccion.lock"):
     root.mkdir(
         parents=True,
         exist_ok=True,
     )
 
-    with (root / ".extraccion.lock").open("a") as lock:
+    with (root / name).open("a") as lock:
 
         try:
             fcntl.flock(

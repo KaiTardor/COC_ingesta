@@ -34,7 +34,6 @@ def execute_bronze(
     season,
     batch,
     retry_failed=False,
-    stop_after=None,
 ):
     record = get_batch(season, batch)
 
@@ -87,12 +86,7 @@ def execute_bronze(
             token,
         )
 
-        from scripts.orchestration.checkpoints import checkpoint
 
-        checkpoint(
-            "BRONZE_SUBMITTED",
-            stop_after,
-        )
 
         save_bronze_run_id(
             season,

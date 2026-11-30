@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 
-from scripts.orchestration.checkpoints import checkpoint
 
 from scripts.common.config import (
     CATALOG,
@@ -146,7 +145,6 @@ def bronze_verified(manifest):
 def recover_batch(
     record,
     retry_failed=False,
-    stop_after=None,
 ):
     season = record["season"]
     batch = record["batch"]
@@ -183,7 +181,6 @@ def recover_batch(
                     season,
                     batch,
                     retry_failed=retry_failed,
-                    stop_after=stop_after,
                 )
 
             if not bronze_verified(manifest):
@@ -203,7 +200,6 @@ def recover_batch(
 def recover_cycle(
     run_id,
     retry_failed=False,
-    stop_after=None,
 ):
     run = get_run(run_id)
 
@@ -233,7 +229,6 @@ def recover_cycle(
                 recover_batch(
                     record,
                     retry_failed=retry_failed,
-                    stop_after=stop_after,
                 )
 
             batches = get_batches(run_id)
@@ -254,7 +249,6 @@ def recover_cycle(
                 "BRONZE_LOADED",
             )
 
-            checkpoint("BRONZE_LOADED", stop_after)
 
         error_stage = "DBT"
 

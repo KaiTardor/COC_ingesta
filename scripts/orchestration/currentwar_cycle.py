@@ -1,6 +1,7 @@
 """Orquestación recuperable de guerras normales detalladas."""
 
 import argparse
+import re
 import subprocess
 import sys
 
@@ -47,6 +48,7 @@ from scripts.orchestration.pipeline_state import (
     resume_run,
     fail_run,
     register_batch,
+    extend_run_seasons,
 )
 
 from scripts.orchestration.run_context import (
@@ -155,6 +157,36 @@ def extract_cycle(context, delay=1):
     return len(clans)
 
 
+def reconcile_seasons(context):
+    root = resolve_data_path(
+        context["capture_root"]
+    )
+
+    detected = {
+        directory.name
+        for directory in root.iterdir()
+        if directory.is_dir()
+        and re.fullmatch(
+            r"\d{4}-(0[1-9]|1[0-2])",
+            directory.name,
+        )
+    }
+
+    seasons = extend_run_seasons(
+        context["run_id"],
+        detected | set(context["seasons"]),
+    )
+
+    context["seasons"] = seasons
+
+    write_json_atomically(
+        RUNS_ROOT / context["run_id"] / "context.json",
+        context,
+    )
+
+    return context
+
+
 def export_cycle(context):
     run_id = context["run_id"]
 
@@ -236,6 +268,11 @@ def process_cycle(
 
     context = load_context(run_id)
 
+    if run["stage"] == "STARTED":
+        context["seasons"] = sorted(
+            set(context["seasons"]) | set(run["seasons"])
+        )
+
     if (
         context["pipeline"] != run["pipeline"]
         or context["seasons"] != run["seasons"]
@@ -254,6 +291,8 @@ def process_cycle(
                 context,
                 delay,
             )
+
+            context = reconcile_seasons(context)
 
             advance_run(
                 run_id,
