@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """Captura el detalle individual de las guerras normales."""
 
@@ -24,7 +25,9 @@ from scripts.buscar_guerras_normales import (
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(
+        timezone.utc
+    ).isoformat()
 
 
 def parse_api_time(value):
@@ -34,14 +37,24 @@ def parse_api_time(value):
         else "%Y%m%dT%H%M%SZ"
     )
 
-    return datetime.strptime(value, fmt).replace(
+    return datetime.strptime(
+        value,
+        fmt,
+    ).replace(
         tzinfo=timezone.utc
     )
 
 
 def current_war(tag, token):
-    url = f"{BASE}/clans/{quote(tag, safe='')}/currentwar"
-    return fetch_json(url, token)
+    url = (
+        f"{BASE}/clans/"
+        f"{quote(tag, safe='')}/currentwar"
+    )
+
+    return fetch_json(
+        url,
+        token,
+    )
 
 
 def build_record(payload, queried_tag):
@@ -67,9 +80,13 @@ def build_record(payload, queried_tag):
         return None
 
     if clan_tag == opponent_tag:
-        raise ValueError("Los dos clanes son iguales")
+        raise ValueError(
+            "Los dos clanes son iguales"
+        )
 
-    end_time = parse_api_time(payload["endTime"])
+    end_time = parse_api_time(
+        payload["endTime"]
+    )
 
     end_time_utc = end_time.isoformat(
         timespec="microseconds"
@@ -123,7 +140,9 @@ def save_capture(root, record):
         payload_json.encode("utf-8")
     ).hexdigest()
 
-    destination = directory / f"{capture_hash}.json"
+    destination = (
+        directory / f"{capture_hash}.json"
+    )
 
     if destination.exists():
         return False
@@ -148,11 +167,19 @@ def capture_clan(root, tag, token):
     }
 
     try:
-        payload = current_war(tag, token)
+        payload = current_war(
+            tag,
+            token,
+        )
 
-        coverage["war_state"] = payload.get("state")
+        coverage["war_state"] = payload.get(
+            "state"
+        )
 
-        record = build_record(payload, tag)
+        record = build_record(
+            payload,
+            tag,
+        )
 
         if record is not None:
             coverage["war_id"] = record["war_id"]
@@ -164,7 +191,10 @@ def capture_clan(root, tag, token):
 
     except HTTPError as error:
         try:
-            reason = json.load(error).get("reason")
+            reason = json.load(error).get(
+                "reason"
+            )
+
         except (ValueError, AttributeError):
             reason = None
 
@@ -188,6 +218,7 @@ def capture_clan(root, tag, token):
         ValueError,
         KeyError,
     ) as error:
+
         coverage["status"] = "error"
         coverage["error_reason"] = str(error)
 
@@ -199,10 +230,20 @@ def main():
         description=__doc__
     )
 
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group(
+        required=True
+    )
+
+    source.add_argument(
         "--groups",
         type=Path,
-        required=True,
+        help="Ruta al groups.ndjson",
+    )
+
+    source.add_argument(
+        "--tracking",
+        action="store_true",
+        help="Consultar clanes activos desde Databricks",
     )
 
     parser.add_argument(
@@ -219,7 +260,7 @@ def main():
     parser.add_argument(
         "--max-clans",
         type=int,
-        default=10,
+        default=None,
     )
 
     parser.add_argument(
@@ -230,22 +271,59 @@ def main():
 
     args = parser.parse_args()
 
+    if args.max_clans is None:
+        args.max_clans = (
+            0 if args.tracking else 10
+        )
+
     if args.max_clans < 0:
-        parser.error("--max-clans debe ser >= 0")
+        parser.error(
+            "--max-clans debe ser >= 0"
+        )
 
     if args.delay < 0:
-        parser.error("--delay debe ser >= 0")
+        parser.error(
+            "--delay debe ser >= 0"
+        )
 
-    tags = clan_tags(
-        args.groups,
-        args.month,
-    )
+    try:
+        month = datetime.strptime(
+            args.month,
+            "%Y-%m",
+        ).strftime("%Y-%m")
 
-    if args.max_clans:
-        tags = tags[:args.max_clans]
+        if args.tracking:
+            from scripts.gestionar_tracking import (
+                pending_clans,
+            )
+
+            tags = pending_clans(
+                "currentwar",
+                limit=args.max_clans,
+            )
+
+        else:
+            tags = clan_tags(
+                args.groups,
+                month,
+            )
+
+            if args.max_clans:
+                tags = tags[:args.max_clans]
+
+    except Exception as error:
+        parser.error(str(error))
 
     if not tags:
-        parser.error("No se encontraron clanes")
+        if args.tracking:
+            print(
+                "No hay clanes pendientes de consulta."
+            )
+            return 0
+
+        parser.error(
+            "No se encontraron clanes"
+        )
 
     token = (
         os.getenv("COC_API_TOKEN")
@@ -253,11 +331,14 @@ def main():
     ).strip()
 
     if not token:
-        parser.error("Token no disponible")
+        parser.error(
+            "Token no disponible"
+        )
 
     results = []
 
     with lock_root(args.root):
+
         for index, tag in enumerate(tags, 1):
             coverage = capture_clan(
                 args.root,
@@ -277,16 +358,26 @@ def main():
             )
 
             if coverage["status"] == "http_429":
-                print("Limite API alcanzado; se detiene el ciclo.")
+                print(
+                    "Límite API alcanzado; "
+                    "se detiene el ciclo."
+                )
                 break
 
             if index < len(tags):
                 sleep(args.delay)
 
-        coverage_dir = args.root / "_coverage"
-        coverage_dir.mkdir(exist_ok=True)
+        coverage_dir = (
+            args.root / "_coverage"
+        )
 
-        run_id = datetime.now(timezone.utc).strftime(
+        coverage_dir.mkdir(
+            exist_ok=True
+        )
+
+        run_id = datetime.now(
+            timezone.utc
+        ).strftime(
             "%Y%m%dT%H%M%S%fZ"
         )
 
@@ -295,27 +386,40 @@ def main():
             results,
         )
 
-    print(f"Clanes consultados: {len(results)}")
+    print(
+        f"Clanes consultados: {len(results)}"
+    )
 
     print(
         "Capturas nuevas:",
-        sum(r["saved"] for r in results),
+        sum(
+            r["saved"]
+            for r in results
+        ),
     )
 
     print(
         "Errores:",
-        sum(r["status"] != "ok" for r in results),
+        sum(
+            r["status"] != "ok"
+            for r in results
+        ),
     )
 
     return int(
         len(results) != len(tags)
         or any(
             r["status"] not in {
-                "ok", "http_403", "http_404"
+                "ok",
+                "http_403",
+                "http_404",
             }
             for r in results
         )
-        or not any(r["status"] == "ok" for r in results)
+        or not any(
+            r["status"] == "ok"
+            for r in results
+        )
     )
 
 
