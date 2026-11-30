@@ -20,6 +20,9 @@ FILES = {
         "guerras_normales.ndjson": "normal_wars_raw",
         "normal_war_coverage.ndjson": "normal_war_coverage_raw",
     },
+    "normal_details": {
+        "normal_war_details.ndjson": "normal_war_details_raw",
+    },
 }
 
 CATALOG = os.getenv("COC_DATABRICKS_CATALOG", "dev_coc")

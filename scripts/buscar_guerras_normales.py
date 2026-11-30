@@ -171,51 +171,133 @@ def print_progress(index, total, summary, cached=False):
         flush=True,
     )
 
-
 def collect_to_root(root, groups, month, tags, token, refresh):
     manifest_path = root / "manifest.json"
-    if manifest_path.exists() and read_json(manifest_path)["month"] != month:
-        raise RuntimeError(f"{root} ya contiene una extracción de otro mes")
+
+    if (
+        manifest_path.exists()
+        and read_json(manifest_path)["month"] != month
+    ):
+        raise RuntimeError(
+            f"{root} ya contiene una extracción de otro mes"
+        )
 
     clans_dir = root / "clanes"
+    attempts_dir = root / "intentos"
+
     clans_dir.mkdir(exist_ok=True)
-    manifest = {"month": month, "groups_file": str(groups), "clan_tags": tags}
+    attempts_dir.mkdir(exist_ok=True)
+
+    manifest = {
+        "month": month,
+        "groups_file": str(groups),
+        "clan_tags": tags,
+    }
+
     write_json_atomically(manifest_path, manifest)
 
     rows = inaccessible = retryable = 0
-    reusable = {"ok", "http_403", "http_404"}
+
+    reusable = {
+        "ok",
+        "http_403",
+        "http_404",
+    }
+
     for index, tag in enumerate(tags, 1):
         path = clans_dir / f"{tag[1:]}.json"
-        previous = read_json(path) if path.exists() else None
-        cached = previous is not None and not refresh and previous["coverage"]["status"] in reusable
+        attempt_path = attempts_dir / f"{tag[1:]}.json"
+
+        previous = (
+            read_json(path)
+            if path.exists()
+            else None
+        )
+
+        last_attempt = (
+            read_json(attempt_path)
+            if attempt_path.exists()
+            else previous
+        )
+
+        cached = (
+            previous is not None
+            and last_attempt is not None
+            and not refresh
+            and last_attempt["coverage"]["status"] in reusable
+        )
+
         if cached:
-            summary = previous["coverage"]
+            summary = last_attempt["coverage"]
+
         else:
-            wars, summary = collect_clan(tag, month, token)
+            wars, summary = collect_clan(
+                tag,
+                month,
+                token,
+            )
+
+            fetched_at = datetime.now(
+                timezone.utc
+            ).isoformat()
+
             snapshot = {
                 "coverage": summary,
-                "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+                "fetched_at_utc": fetched_at,
                 "records": wars,
             }
-            if summary["status"] == "ok" or previous is None or previous["coverage"]["status"] != "ok":
-                write_json_atomically(path, snapshot)
-            else:
-                print(f"{tag}: se conserva la descarga anterior ({summary['status']} al actualizar).")
 
-        print_progress(index, len(tags), summary, cached)
+            attempt = {
+                "coverage": summary,
+                "fetched_at_utc": fetched_at,
+            }
+
+            if (
+                summary["status"] == "ok"
+                or previous is None
+                or previous["coverage"]["status"] != "ok"
+            ):
+                write_json_atomically(path, snapshot)
+
+            else:
+                print(
+                    f"{tag}: se conserva la descarga "
+                    f"anterior ({summary['status']} "
+                    "al actualizar)."
+                )
+
+            write_json_atomically(
+                attempt_path,
+                attempt,
+            )
+
+        print_progress(
+            index,
+            len(tags),
+            summary,
+            cached,
+        )
+
         if summary["status"] == "ok":
             rows += summary["wars"]
+
         elif summary["status"] in reusable:
             inaccessible += 1
+
         else:
             retryable += 1
 
     print(
-        f"{rows} filas clan-guerra; {inaccessible} clanes inaccesibles; "
-        f"{retryable} clanes pendientes de reintento. Salida: {root}"
+        f"{rows} filas clan-guerra; "
+        f"{inaccessible} clanes inaccesibles; "
+        f"{retryable} clanes pendientes de reintento. "
+        f"Salida: {root}"
     )
-    return int(retryable > 0 or inaccessible == len(tags))
 
+    return int(
+        retryable > 0
+        or inaccessible == len(tags)
+    )
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
