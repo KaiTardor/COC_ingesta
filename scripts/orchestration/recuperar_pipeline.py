@@ -143,7 +143,11 @@ def bronze_verified(manifest):
     return True
 
 
-def recover_batch(record, retry_failed=False):
+def recover_batch(
+    record,
+    retry_failed=False,
+    stop_after=None,
+):
     season = record["season"]
     batch = record["batch"]
 
@@ -179,6 +183,7 @@ def recover_batch(record, retry_failed=False):
                     season,
                     batch,
                     retry_failed=retry_failed,
+                    stop_after=stop_after,
                 )
 
             if not bronze_verified(manifest):
@@ -228,6 +233,7 @@ def recover_cycle(
                 recover_batch(
                     record,
                     retry_failed=retry_failed,
+                    stop_after=stop_after,
                 )
 
             batches = get_batches(run_id)

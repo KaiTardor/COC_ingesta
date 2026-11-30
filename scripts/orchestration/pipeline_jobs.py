@@ -30,7 +30,12 @@ from scripts.orchestration.pipeline_state import (
 from scripts.orchestration.ejecutar_dbt import SCOPES
 
 
-def execute_bronze(season, batch, retry_failed=False):
+def execute_bronze(
+    season,
+    batch,
+    retry_failed=False,
+    stop_after=None,
+):
     record = get_batch(season, batch)
 
     if record is None:
@@ -80,6 +85,13 @@ def execute_bronze(season, batch, retry_failed=False):
                 "batch": batch,
             },
             token,
+        )
+
+        from scripts.orchestration.checkpoints import checkpoint
+
+        checkpoint(
+            "BRONZE_SUBMITTED",
+            stop_after,
         )
 
         save_bronze_run_id(

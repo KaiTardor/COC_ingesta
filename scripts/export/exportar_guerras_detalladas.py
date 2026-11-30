@@ -218,7 +218,7 @@ def export_row(root, path, record):
     }
 
 
-def exportar(root, month, out, export_root):
+def exportar(root, month, out, export_root, run_id=None):
     captures = read_captures(root, month)
     selected = select_latest_captures(captures)
     exported = read_exported_batches(export_root, month)
@@ -250,6 +250,7 @@ def exportar(root, month, out, export_root):
         month,
         "normal_details",
         batch=out.name if out is not None else None,
+        run_id=run_id,
     ) as (temporary, batch_path):
 
         with (temporary / FILENAME).open(

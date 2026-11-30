@@ -134,7 +134,7 @@ def clan_captured(root, months, tag):
     return len(timestamps) == 1
 
 
-def extract_cycle(context):
+def extract_cycle(context, stop_after=None):
     root = resolve_data_path(
         context["capture_root"]
     )
@@ -184,10 +184,16 @@ def extract_cycle(context):
                 "Límite de peticiones API alcanzado"
             )
 
+        if index == 2:
+            checkpoint(
+                "PARTIAL_EXTRACTION",
+                stop_after,
+            )
+
     return len(clans)
 
 
-def export_cycle(context):
+def export_cycle(context, stop_after=None):
     run_id = context["run_id"]
 
     root = resolve_data_path(
@@ -220,6 +226,11 @@ def export_cycle(context):
                 )
 
             if folder is not None:
+                checkpoint(
+                    "BATCH_PUBLISHED",
+                    stop_after,
+                )
+
                 register_batch(
                     run_id,
                     folder,
@@ -313,7 +324,7 @@ def process_cycle(
         run = get_run(run_id)
 
         if run["stage"] == "STARTED":
-            count = extract_cycle(context)
+            count = extract_cycle(context, stop_after)
 
             advance_run(
                 run_id,
@@ -328,7 +339,7 @@ def process_cycle(
         run = get_run(run_id)
 
         if run["stage"] == "EXTRACTED":
-            export_cycle(context)
+            export_cycle(context, stop_after)
 
             advance_run(
                 run_id,
@@ -407,6 +418,9 @@ def main():
     parser.add_argument(
         "--stop-after",
         choices=[
+            "PARTIAL_EXTRACTION",
+            "BATCH_PUBLISHED",
+            "BRONZE_SUBMITTED",
             "EXTRACTED",
             "EXPORTED",
             "BRONZE_LOADED",
