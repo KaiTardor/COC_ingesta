@@ -7,17 +7,22 @@ import json
 import os
 import sys
 
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from getpass import getpass
 from pathlib import Path
 from random import Random
-from tempfile import NamedTemporaryFile
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from scripts.common.config import BASE
+
+from scripts.common.files import (
+    read_json,
+    write_json_atomically,
+    write_ndjson,
+    lock_root,
+)
 
 
 def clan_tags(groups_file, month):
@@ -239,57 +244,6 @@ def collect_clan(tag, month, token):
 
     return list(records.values()), summary
 
-
-def write_ndjson(path, rows):
-    with path.open(
-        "w",
-        encoding="utf-8",
-    ) as stream:
-
-        for row in rows:
-            stream.write(
-                json.dumps(
-                    row,
-                    ensure_ascii=False,
-                ) + "\n"
-            )
-
-
-def write_json_atomically(path, data):
-    with NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=path.parent,
-        delete=False,
-    ) as stream:
-
-        tmp_path = Path(stream.name)
-
-        try:
-            json.dump(
-                data,
-                stream,
-                ensure_ascii=False,
-            )
-
-            stream.write("\n")
-            stream.close()
-
-            tmp_path.replace(path)
-
-        finally:
-            tmp_path.unlink(missing_ok=True)
-
-
-def read_json(path):
-    with path.open(
-        encoding="utf-8"
-    ) as stream:
-        return json.load(stream)
-
-
-@contextmanager
-def lock_root(root):
     import fcntl
 
     root.mkdir(
@@ -311,7 +265,6 @@ def lock_root(root):
             ) from None
 
         yield
-
 
 def print_progress(index, total, summary, cached=False):
     source = " | guardado" if cached else ""

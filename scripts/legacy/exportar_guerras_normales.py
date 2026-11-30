@@ -8,8 +8,10 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from scripts.extraction.buscar_guerras_normales import lock_root, read_json
-
+from scripts.common.files import (
+    lock_root,
+    read_json,
+)
 
 def normalizar_tag(tag):
     if not isinstance(tag, str) or not tag.startswith("#") or not tag[1:].isascii() or not tag[1:].isalnum():

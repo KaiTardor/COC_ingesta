@@ -17,11 +17,14 @@ from urllib.parse import quote
 
 from scripts.common.config import BASE
 
+from scripts.common.files import (
+    lock_root,
+    write_json_atomically,
+)
+
 from scripts.extraction.buscar_guerras_normales import (
     clan_tags,
     fetch_json,
-    lock_root,
-    write_json_atomically,
 )
 
 

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from scripts.extraction.buscar_guerras_normales import lock_root
+from scripts.common.files import lock_root
 from scripts.batches.ingestar_lote import inventory, single_runner
 
 

@@ -3,7 +3,6 @@
 """Actualiza el seguimiento a partir de las consultas realizadas."""
 
 import argparse
-import json
 import re
 
 from datetime import datetime, timedelta, timezone
@@ -21,6 +20,8 @@ from scripts.common.config import (
 
 from scripts.tracking.gestionar_tracking import execute_sql
 
+from scripts.common.files import read_json
+
 
 def parse_timestamp(value):
     timestamp = datetime.fromisoformat(value)
@@ -31,11 +32,6 @@ def parse_timestamp(value):
         )
 
     return timestamp.astimezone(timezone.utc)
-
-
-def read_json(path):
-    with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
 
 
 def read_warlog_attempts(root):

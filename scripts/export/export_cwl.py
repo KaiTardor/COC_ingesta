@@ -8,13 +8,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
-def read_json(path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"{path}: {exc}") from exc
-
+from scripts.common.files import read_json
 
 def write_record(stream, record):
     stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")

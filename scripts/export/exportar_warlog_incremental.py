@@ -28,6 +28,13 @@ from scripts.batches.ingestar_lote import (
     single_runner,
 )
 
+from scripts.common.files import (
+    lock_root,
+    read_json,
+    read_ndjson,
+    write_ndjson,
+)
+
 
 WAR_FILE = "guerras_normales.ndjson"
 COVERAGE_FILE = "normal_war_coverage.ndjson"
@@ -62,13 +69,6 @@ def parse_timestamp(value):
         )
 
     return timestamp
-
-
-def read_ndjson(path):
-    with path.open(encoding="utf-8") as stream:
-        for line in stream:
-            if line.strip():
-                yield json.loads(line)
 
 
 def war_key(row):
@@ -310,19 +310,6 @@ def select_pending_coverage(current, exported):
             pending.append(row)
 
     return pending
-
-
-def write_ndjson(path, rows):
-    with path.open("w", encoding="utf-8") as stream:
-        for row in rows:
-            stream.write(
-                json.dumps(
-                    row,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ) + "\n"
-            )
-
 
 def exportar(root, month, export_root):
     previous_wars, previous_coverage = (

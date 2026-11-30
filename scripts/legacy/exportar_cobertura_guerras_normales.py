@@ -7,8 +7,10 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from scripts.extraction.buscar_guerras_normales import lock_root, read_json
-
+from scripts.common.files import (
+    lock_root,
+    read_json,
+)
 
 def exportar(root, out):
     manifest = read_json(root / "manifest.json")
