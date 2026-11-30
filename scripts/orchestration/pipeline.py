@@ -1,6 +1,7 @@
 """Punto de entrada común para la orquestación del pipeline."""
 
 import argparse
+import traceback
 
 from datetime import datetime, timezone
 from pathlib import Path
@@ -246,6 +247,7 @@ def main():
             )
 
     except Exception as error:
+        traceback.print_exc()
         parser.exit(
             1,
             f"Pipeline detenido: {error}\n",

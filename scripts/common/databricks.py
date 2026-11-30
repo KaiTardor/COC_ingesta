@@ -2,10 +2,46 @@
 
 from time import sleep, monotonic
 
+from requests.exceptions import (
+    Timeout,
+    ConnectionError,
+)
+
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.core import Config
 from databricks.sdk.service.sql import StatementState
 
 from scripts.common.config import WAREHOUSE_ID
+
+
+def retry_http(operation, *args, **kwargs):
+    """Reintentar únicamente operaciones seguras o idempotentes."""
+
+    for attempt in range(1, 4):
+        try:
+            return operation(*args, **kwargs)
+
+        except (Timeout, ConnectionError) as error:
+            if attempt == 3:
+                raise
+
+            delay = 5 * attempt
+
+            print(
+                f"Error HTTP temporal ({attempt}/3): {error}. "
+                f"Reintentando en {delay}s.",
+                flush=True,
+            )
+
+            sleep(delay)
+
+
+def workspace_client():
+    return WorkspaceClient(
+        config=Config(
+            http_timeout_seconds=180,
+        ),
+    )
 
 
 def execute_sql(statement):
@@ -14,15 +50,25 @@ def execute_sql(statement):
             "Falta COC_DATABRICKS_WAREHOUSE_ID"
         )
 
-    client = WorkspaceClient()
+    client = workspace_client()
 
     api = client.statement_execution
 
-    response = api.execute_statement(
-        warehouse_id=WAREHOUSE_ID,
-        statement=statement,
-        wait_timeout="30s",
-    )
+    execute = api.execute_statement
+
+    if statement.lstrip().lower().startswith("select "):
+        response = retry_http(
+            execute,
+            warehouse_id=WAREHOUSE_ID,
+            statement=statement,
+            wait_timeout="0s",
+        )
+    else:
+        response = execute(
+            warehouse_id=WAREHOUSE_ID,
+            statement=statement,
+            wait_timeout="0s",
+        )
 
     statement_id = response.statement_id
     deadline = monotonic() + 300
@@ -40,7 +86,10 @@ def execute_sql(statement):
 
         sleep(2)
 
-        response = api.get_statement(statement_id)
+        response = retry_http(
+            api.get_statement,
+            statement_id,
+        )
 
     if response.status.state != StatementState.SUCCEEDED:
         raise RuntimeError(
@@ -55,7 +104,8 @@ def execute_sql(statement):
         chunk_index = response.result.next_chunk_index
 
         while chunk_index is not None:
-            chunk = api.get_statement_result_chunk_n(
+            chunk = retry_http(
+                api.get_statement_result_chunk_n,
                 statement_id,
                 chunk_index,
             )
@@ -80,7 +130,7 @@ def run_job(
     if not job_id:
         raise ValueError("Identificador de job no configurado")
 
-    client = WorkspaceClient()
+    client = workspace_client()
 
     print(f"Ejecutando job: {job_id}", flush=True)
 
@@ -126,9 +176,10 @@ def submit_job(job_id, parameters, token):
     if not token or len(token) > 64:
         raise ValueError("Token de idempotencia no válido")
 
-    client = WorkspaceClient()
+    client = workspace_client()
 
-    waiter = client.jobs.run_now(
+    waiter = retry_http(
+        client.jobs.run_now,
         job_id=int(job_id),
         job_parameters=parameters,
         idempotency_token=token,
@@ -147,10 +198,11 @@ def submit_job(job_id, parameters, token):
 
 
 def get_job_run(run_id):
-    client = WorkspaceClient()
+    client = workspace_client()
 
-    return client.jobs.get_run(
-        run_id=int(run_id)
+    return retry_http(
+        client.jobs.get_run,
+        run_id=int(run_id),
     )
 
 

@@ -132,7 +132,7 @@ def affected_rows(result):
 def require_one(result):
     if affected_rows(result) != 1:
         raise RuntimeError(
-            "La operación debía modificar exactamente una fila"
+            f"La operación debía modificar exactamente una fila. Respuesta SQL: {result!r}"
         )
 
 
@@ -227,6 +227,41 @@ def create_run(
     return run_id
 
 
+def confirm_transition(result, read_state, expected):
+    """Confirmar una transición mediante el estado persistido."""
+
+    try:
+        count = affected_rows(result)
+    except (RuntimeError, ValueError, TypeError):
+        count = None
+
+    if count == 1:
+        return
+
+    if count is not None and count > 1:
+        raise RuntimeError(
+            f"Transición afectó a {count} filas"
+        )
+
+    record = read_state()
+
+    if record is not None and all(
+        record.get(key) == value
+        for key, value in expected.items()
+    ):
+        print(
+            "Transición confirmada mediante estado persistido.",
+            flush=True,
+        )
+        return
+
+    raise RuntimeError(
+        f"No se pudo confirmar la transición. "
+        f"Respuesta SQL: {result!r}. "
+        f"Estado esperado: {expected!r}"
+    )
+
+
 def advance_run(run_id, target, clans_queried=None):
     run = get_run(run_id)
 
@@ -263,13 +298,31 @@ def advance_run(run_id, target, clans_queried=None):
             "finished_at = current_timestamp()",
         ])
 
-    require_one(execute_sql(f"""
+    result = execute_sql(f"""
         update {RUNS}
         set {", ".join(assignments)}
         where run_id = {literal(run_id)}
             and stage = {literal(current)}
             and status = 'RUNNING'
-    """))
+    """)
+
+
+    expected = {
+        "stage": target,
+        "status": (
+            "SUCCESS" if target == "COMPLETED"
+            else "RUNNING"
+        ),
+    }
+
+    if clans_queried is not None:
+        expected["clans_queried"] = clans_queried
+
+    confirm_transition(
+        result,
+        lambda: get_run(run_id),
+        expected,
+    )
 
 
 def fail_run(run_id, error_stage, error_message):
@@ -468,7 +521,7 @@ def advance_batch(season, batch, target):
         "DBT_BUILT": "dbt_built_at",
     }[target]
 
-    require_one(execute_sql(f"""
+    result = execute_sql(f"""
         update {BATCHES}
         set
             stage = {literal(target)},
@@ -477,7 +530,14 @@ def advance_batch(season, batch, target):
         where season = {literal(season)}
             and batch = {literal(batch)}
             and stage = {literal(current)}
-    """))
+    """)
+
+
+    confirm_transition(
+        result,
+        lambda: get_batch(season, batch),
+        {"stage": target},
+    )
 
 
 def job_token(*parts):
