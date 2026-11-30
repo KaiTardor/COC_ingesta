@@ -16,7 +16,7 @@ from scripts.common.files import (
     read_json,
 )
 
-from scripts.legacy.exportar_guerras_normales import (
+from scripts.common.wars import (
     fila_exportada,
     normalizar_tag,
 )
