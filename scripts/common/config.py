@@ -61,3 +61,14 @@ ACTIVITY_WINDOW_DAYS = 30
 TRACKING_DAYS = 60
 
 USER_TRACKING_DAYS = 30
+
+# Directorios de datos
+DATA_ROOT = PROJECT_ROOT / "data"
+
+CWL_ROOT = DATA_ROOT / "cwl"
+
+WARLOG_ROOT = DATA_ROOT / "wars"
+
+WAR_DETAILS_ROOT = DATA_ROOT / "war_details"
+
+EXPORT_ROOT = DATA_ROOT / "export"

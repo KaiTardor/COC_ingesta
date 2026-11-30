@@ -13,6 +13,8 @@ from tempfile import NamedTemporaryFile
 from scripts.common.files import lock_root
 from scripts.batches.ingestar_lote import inventory, single_runner
 
+from scripts.common.config import EXPORT_ROOT
+
 
 FILENAME = "normal_war_details.ndjson"
 
@@ -329,7 +331,7 @@ def main():
     parser.add_argument(
         "--export-root",
         type=Path,
-        default=Path("export"),
+        default=EXPORT_ROOT,
     )
 
     args = parser.parse_args()

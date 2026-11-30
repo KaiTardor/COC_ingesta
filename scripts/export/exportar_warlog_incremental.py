@@ -35,6 +35,8 @@ from scripts.common.files import (
     write_ndjson,
 )
 
+from scripts.common.config import EXPORT_ROOT
+
 
 WAR_FILE = "guerras_normales.ndjson"
 COVERAGE_FILE = "normal_war_coverage.ndjson"
@@ -412,7 +414,7 @@ def main():
     parser.add_argument(
         "--export-root",
         type=Path,
-        default=Path("export"),
+        default=EXPORT_ROOT,
     )
 
     args = parser.parse_args()

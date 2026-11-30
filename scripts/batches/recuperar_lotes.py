@@ -11,6 +11,8 @@ from pathlib import Path
 
 from scripts.batches.ingestar_lote import FILES
 
+from scripts.common.config import EXPORT_ROOT
+
 
 def detect_kind(folder):
     manifest_path = folder / "manifest_ingesta.json"
@@ -144,7 +146,7 @@ def main():
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path("export"),
+        default=EXPORT_ROOT,
     )
 
     parser.add_argument("--month")

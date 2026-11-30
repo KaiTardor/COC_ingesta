@@ -75,6 +75,8 @@ from scripts.common.config import BASE
 
 from scripts.common.api import get_token
 
+from scripts.common.config import CWL_ROOT
+
 class BudgetExceeded(Exception): pass
 class NotFound(Exception): pass
 
@@ -304,7 +306,7 @@ def rebuild_index(root, state):
                 'league_id': record.get('league_id'), 'group_folder': record.get('group_folder'),
                 'verification_status': ('verified' if record['division_slug'] else 'pending'), 'team_size': record.get('team_size'),
                 'division_slug': record['division_slug'], 'season': state['season'], 'round': rnd,
-                'file': str(file), 'saved': file.exists(), 'finished': finished(root, record, tag)}
+                'file': file.relative_to(root).as_posix(), 'saved': file.exists(), 'finished': finished(root, record, tag)}
     save(root / 'guerras_index.json', {'season': state['season'], 'season_month': state['season'], 'wars': wars})
 
 
@@ -675,7 +677,7 @@ def main():
         if minimum is not None and maximum is not None and minimum > maximum:
             p.error(f'--{low.replace("_", "-")} exceeds --{high.replace("_", "-")}')
     if args.root is None:
-        args.root = Path(__file__).resolve().parent / args.season
+        args.root = CWL_ROOT / args.season
     args.root.mkdir(parents=True, exist_ok=True)
     with (args.root / '.capture.lock').open('a') as lock:
         try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

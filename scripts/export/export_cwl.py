@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 from scripts.common.files import read_json
 
+from scripts.common.config import EXPORT_ROOT
+
 def write_record(stream, record):
     stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
 
@@ -21,7 +23,7 @@ def export(root, batch_name):
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", season) or index["season"] != season:
         raise ValueError("Temporada inválida o distinta entre manifiesto e índice.")
 
-    output = root.parent / "export" / season / batch_name
+    output = EXPORT_ROOT / season / batch_name
     if output.exists():
         raise ValueError(f"El lote ya existe: {output}")
 

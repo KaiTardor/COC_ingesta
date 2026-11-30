@@ -6,6 +6,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from scripts.common.config import EXPORT_ROOT
+
 
 def next_batch(export_root, month):
     season_path = export_root / month
@@ -38,7 +40,7 @@ def main():
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path("export"),
+        default=EXPORT_ROOT,
     )
 
     parser.add_argument(
