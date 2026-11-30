@@ -312,7 +312,12 @@ def select_pending_coverage(current, exported):
 
     return pending
 
-def exportar(root, month, export_root):
+def exportar(
+    root,
+    month,
+    export_root,
+    run_id=None,
+):
     previous_wars, previous_coverage = (
         read_exported_batches(export_root, month)
     )
@@ -347,6 +352,7 @@ def exportar(root, month, export_root):
         export_root,
         month,
         "normales",
+        run_id=run_id,
     ) as (temporary, destination):
 
         write_ndjson(

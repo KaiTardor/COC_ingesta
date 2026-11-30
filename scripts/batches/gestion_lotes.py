@@ -6,7 +6,35 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from scripts.common.config import EXPORT_ROOT
+from scripts.common.config import EXPORT_ROOT, RUNS_ROOT
+from scripts.common.files import read_json
+
+
+def reserved_batches(export_root, month):
+    if export_root.resolve() != EXPORT_ROOT.resolve():
+        return {}
+
+    reserved = {}
+
+    for path in RUNS_ROOT.glob("*/context.json"):
+        context = read_json(path)
+
+        for key in context["reserved_batches"]:
+            season, batch = key.split("/")
+
+            if season != month:
+                continue
+
+            owner = context["run_id"]
+
+            if batch in reserved and reserved[batch] != owner:
+                raise RuntimeError(
+                    f"Reserva duplicada: {season}/{batch}"
+                )
+
+            reserved[batch] = owner
+
+    return reserved
 
 
 def next_batch(export_root, month):
@@ -26,6 +54,9 @@ def next_batch(export_root, month):
 
             if match:
                 numbers.append(int(match.group(1)))
+
+    for batch in reserved_batches(export_root, month):
+        numbers.append(int(batch[5:]))
 
     next_number = max(numbers, default=0) + 1
 

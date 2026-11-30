@@ -92,3 +92,11 @@ DBT_JOB_ID = os.getenv(
 )
 
 JOB_TIMEOUT_MINUTES = 60
+
+
+# Recuperación de jobs
+MAX_JOB_ATTEMPTS = 3
+
+
+# Contextos locales de ejecución
+RUNS_ROOT = DATA_ROOT / "runs"

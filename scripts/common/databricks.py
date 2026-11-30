@@ -117,3 +117,96 @@ def run_job(
     print("Resultado: SUCCESS")
 
     return run
+
+
+def submit_job(job_id, parameters, token):
+    if not job_id:
+        raise ValueError("Job no configurado")
+
+    if not token or len(token) > 64:
+        raise ValueError("Token de idempotencia no válido")
+
+    client = WorkspaceClient()
+
+    waiter = client.jobs.run_now(
+        job_id=int(job_id),
+        job_parameters=parameters,
+        idempotency_token=token,
+    )
+
+    run_id = waiter.response.run_id
+
+    if run_id is None:
+        raise RuntimeError(
+            "Databricks no devolvió un Run ID"
+        )
+
+    print(f"Run ID: {run_id}", flush=True)
+
+    return int(run_id)
+
+
+def get_job_run(run_id):
+    client = WorkspaceClient()
+
+    return client.jobs.get_run(
+        run_id=int(run_id)
+    )
+
+
+def job_outcome(run):
+    if run.state is None:
+        return "UNKNOWN"
+
+    lifecycle = run.state.life_cycle_state
+    result = run.state.result_state
+
+    lifecycle = getattr(lifecycle, "value", lifecycle)
+    result = getattr(result, "value", result)
+
+    terminal = {
+        "TERMINATED",
+        "SKIPPED",
+        "INTERNAL_ERROR",
+    }
+
+    if lifecycle not in terminal:
+        return "PENDING"
+
+    if result == "SUCCESS":
+        return "SUCCESS"
+
+    if result is None and lifecycle == "TERMINATED":
+        return "UNKNOWN"
+
+    return "FAILED"
+
+
+def wait_job(run_id, timeout_minutes=60):
+    deadline = monotonic() + timeout_minutes * 60
+
+    while True:
+        run = get_job_run(run_id)
+
+        outcome = job_outcome(run)
+
+        if outcome == "SUCCESS":
+            print(
+                f"Run {run_id}: SUCCESS",
+                flush=True,
+            )
+
+            return run
+
+        if outcome == "FAILED":
+            raise RuntimeError(
+                f"Run {run_id}: {run.state}"
+            )
+
+        if monotonic() >= deadline:
+            raise TimeoutError(
+                f"Resultado desconocido del run {run_id}. "
+                "Debe recuperarse la misma ejecución."
+            )
+
+        sleep(15)
