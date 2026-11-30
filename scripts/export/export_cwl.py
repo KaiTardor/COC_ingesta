@@ -6,11 +6,14 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from scripts.common.files import read_json
 
 from scripts.common.config import EXPORT_ROOT
+
+from scripts.batches.publicar_lote import publish_batch
+from scripts.batches.ingestar_lote import single_runner
+from scripts.common.files import lock_root
 
 def write_record(stream, record):
     stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -23,19 +26,16 @@ def export(root, batch_name):
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", season) or index["season"] != season:
         raise ValueError("Temporada inválida o distinta entre manifiesto e índice.")
 
-    output = EXPORT_ROOT / season / batch_name
-    if output.exists():
-        raise ValueError(f"El lote ya existe: {output}")
-
     divisions = manifest.get("league_ids_by_name", {})
     counts = Counter()
     seen = set()
     unclassified = unfinished = complete = group_count = war_count = 0
-    output.parent.mkdir(parents=True, exist_ok=True)
-
-    with TemporaryDirectory(dir=output.parent) as temporary:
-        batch = Path(temporary) / batch_name
-        batch.mkdir()
+    with publish_batch(
+        EXPORT_ROOT,
+        season,
+        "cwl",
+        batch=batch_name,
+    ) as (batch, output):
         with (batch / "groups.ndjson").open("w", encoding="utf-8") as groups, (
             batch / "wars.ndjson"
         ).open("w", encoding="utf-8") as wars:
@@ -98,7 +98,6 @@ def export(root, batch_name):
 
         if not group_count or not war_count:
             raise ValueError("La captura debe contener grupos clasificados y guerras finalizadas.")
-        batch.rename(output)
 
     print(f"Lote generado: {output}")
     print(f"groups.ndjson: {group_count} filas ({complete} grupos con 28 guerras finalizadas)")
@@ -112,12 +111,14 @@ def export(root, batch_name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="Directorio de la captura local")
-    parser.add_argument("--batch", default="lote_001", help="Nombre del directorio del lote")
+    parser.add_argument("--batch", default=None, help="Nombre del directorio del lote")
     args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.batch):
+    if args.batch is not None and not re.fullmatch(r"lote_\d+", args.batch):
         parser.error("--batch solo admite letras, números, guiones y guiones bajos")
     try:
-        export(args.root.resolve(), args.batch)
+        with single_runner():
+            with lock_root(args.root):
+                export(args.root.resolve(), args.batch)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         parser.exit(1, f"Error de exportación: {exc}\n")
 

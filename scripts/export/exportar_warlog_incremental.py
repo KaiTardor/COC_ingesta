@@ -5,8 +5,6 @@
 import argparse
 import hashlib
 import json
-import shutil
-import tempfile
 
 from datetime import datetime
 from pathlib import Path
@@ -21,7 +19,6 @@ from scripts.common.wars import (
     normalizar_tag,
 )
 
-from scripts.batches.gestion_lotes import next_batch
 
 from scripts.batches.ingestar_lote import (
     inventory,
@@ -36,6 +33,8 @@ from scripts.common.files import (
 )
 
 from scripts.common.config import EXPORT_ROOT
+
+from scripts.batches.publicar_lote import publish_batch
 
 
 WAR_FILE = "guerras_normales.ndjson"
@@ -344,21 +343,12 @@ def exportar(root, month, export_root):
         print("Sin cambios. No se genera ningún lote.")
         return None
 
-    batch = next_batch(export_root, month)
+    with publish_batch(
+        export_root,
+        month,
+        "normales",
+    ) as (temporary, destination):
 
-    season_path = export_root / month
-    season_path.mkdir(parents=True, exist_ok=True)
-
-    destination = season_path / batch
-
-    temporary = Path(
-        tempfile.mkdtemp(
-            prefix=".pending_",
-            dir=season_path,
-        )
-    )
-
-    try:
         write_ndjson(
             temporary / WAR_FILE,
             wars,
@@ -368,27 +358,6 @@ def exportar(root, month, export_root):
             temporary / COVERAGE_FILE,
             coverage,
         )
-
-        manifest = inventory(
-            temporary,
-            month,
-            batch,
-            "normales",
-        )
-
-        (temporary / "manifest_ingesta.json").write_text(
-            json.dumps(manifest, indent=2),
-            encoding="utf-8",
-        )
-
-        if destination.exists():
-            raise FileExistsError(destination)
-
-        temporary.rename(destination)
-
-    finally:
-        if temporary.exists():
-            shutil.rmtree(temporary)
 
     print(f"Lote generado y cerrado: {destination}")
 

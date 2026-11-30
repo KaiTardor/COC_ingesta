@@ -8,12 +8,13 @@ import json
 
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from scripts.common.files import lock_root
 from scripts.batches.ingestar_lote import inventory, single_runner
 
 from scripts.common.config import EXPORT_ROOT
+
+from scripts.batches.publicar_lote import publish_batch
 
 
 FILENAME = "normal_war_details.ndjson"
@@ -240,29 +241,22 @@ def exportar(root, month, out, export_root):
         print("Sin cambios. No se genera ningún lote.")
         return
 
-    if out.exists():
-        raise FileExistsError(
-            f"El directorio del lote ya existe: {out}"
-        )
-
-    out.mkdir(parents=True, exist_ok=False)
-
-    destination = out / FILENAME
-
     players = set()
     participations = 0
     attacks = 0
 
-    with NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=out,
-        delete=False,
-    ) as stream:
+    with publish_batch(
+        export_root,
+        month,
+        "normal_details",
+        batch=out.name if out is not None else None,
+    ) as (temporary, batch_path):
 
-        temporary = Path(stream.name)
+        with (temporary / FILENAME).open(
+            "w",
+            encoding="utf-8",
+        ) as stream:
 
-        try:
             for path, record in sorted(
                 pending,
                 key=lambda item: item[1]["war_id"],
@@ -293,17 +287,14 @@ def exportar(root, month, out, export_root):
                             member.get("attacks", [])
                         )
 
-            stream.close()
-            temporary.replace(destination)
-
-        finally:
-            temporary.unlink(missing_ok=True)
+    destination = batch_path / FILENAME
 
     print(f"Guerras exportadas: {len(pending)}")
     print(f"Jugadores distintos: {len(players)}")
     print(f"Participaciones: {participations}")
     print(f"Ataques: {attacks}")
     print(f"Archivo: {destination}")
+    return batch_path
 
 
 def main():
@@ -325,7 +316,7 @@ def main():
     parser.add_argument(
         "--out",
         type=Path,
-        required=True,
+        default=None,
     )
 
     parser.add_argument(
@@ -348,15 +339,15 @@ def main():
             )
 
         export_root = args.export_root.resolve()
-        out = args.out.resolve()
+        out = args.out.resolve() if args.out else None
 
-        if out.parent != export_root / month:
+        if out is not None and out.parent != export_root / month:
             raise ValueError(
                 "El lote debe estar dentro de "
                 f"{export_root / month}"
             )
 
-        if not (
+        if out is not None and not (
             out.name.startswith("lote_")
             and out.name[5:].isdigit()
         ):

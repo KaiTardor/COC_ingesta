@@ -158,11 +158,16 @@ class TestExportacionLotes(unittest.TestCase):
 
         self.assertFalse(third.exists())
 
-    def test_pending_batch(self):
-        self.export_batch("lote_001")
+    def test_automatic_batch_closing(self):
+        folder = self.export_batch("lote_001")
 
-        with self.assertRaises(ValueError):
-            self.export_batch("lote_002")
+        self.assertTrue(
+            (folder / "manifest_ingesta.json").is_file()
+        )
+
+        second = self.export_batch("lote_002")
+
+        self.assertFalse(second.exists())
 
     def test_modified_closed_batch(self):
         folder = self.export_batch("lote_001")
