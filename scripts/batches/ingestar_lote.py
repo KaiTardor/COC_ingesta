@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from scripts.common.config import CATALOG
+from scripts.common.config import CATALOG, LOCK_ROOT
 
 FILES = {
     "cwl": {
@@ -65,9 +65,16 @@ def inventory(folder, season, batch, kind):
 
 @contextmanager
 def single_runner():
-    with (Path.home() / ".coc_ingesta.lock").open("a") as lock:
+    LOCK_ROOT.mkdir(parents=True, exist_ok=True)
+
+    with (LOCK_ROOT / "ingestion.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+
+        try:
+            yield
+
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def local_sha256(path):

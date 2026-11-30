@@ -1,0 +1,17 @@
+.git/
+.venv/
+**/__pycache__/
+**/*.pyc
+
+data/
+cwl/
+wars/
+war_details/
+export/
+imgs/
+clan_example/
+
+.env
+**/.env
+**/.env.*
+**/.databrickscfg

@@ -1,19 +1,35 @@
 services:
   n8n:
-    build: .
+    build:
+      context: ../..
+      dockerfile: infra/n8n/Dockerfile
+
     restart: unless-stopped
+
     ports:
       - "127.0.0.1:5678:5678"
+
     environment:
       TZ: Europe/Madrid
       GENERIC_TIMEZONE: Europe/Madrid
+
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+
       NODES_EXCLUDE: '["n8n-nodes-base.localFileTrigger"]'
+
       COC_API_TOKEN: "${COC_API_TOKEN}"
       COC_API_BASE_URL: "${COC_API_BASE_URL:-https://api.clashofclans.com/v1}"
+
+      COC_DATABRICKS_CATALOG: "${COC_DATABRICKS_CATALOG:-dev_coc}"
+      COC_DATABRICKS_WAREHOUSE_ID: "${COC_DATABRICKS_WAREHOUSE_ID}"
+
+      DATABRICKS_CONFIG_FILE: /home/node/.databrickscfg
+
     volumes:
       - n8n_data:/home/node/.n8n
-      - /mnt/c/Users/haowe/Desktop/COC:/data/coc:ro
+      - ../..:/data/coc:ro
+      - ../../data:/data/coc/data:rw
+      - ${HOME}/.databrickscfg:/home/node/.databrickscfg:ro
 
 volumes:
   n8n_data:

@@ -72,3 +72,7 @@ WARLOG_ROOT = DATA_ROOT / "wars"
 WAR_DETAILS_ROOT = DATA_ROOT / "war_details"
 
 EXPORT_ROOT = DATA_ROOT / "export"
+
+
+# Bloqueos compartidos
+LOCK_ROOT = DATA_ROOT / ".locks"
