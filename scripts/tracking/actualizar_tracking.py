@@ -9,18 +9,17 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scripts.tracking.gestionar_tracking import (
+from scripts.common.config import (
     CATALOG,
     ENDPOINTS,
-    execute_sql,
+    WARLOG_INTERVAL,
+    CURRENTWAR_INTERVAL,
+    INACCESSIBLE_INTERVAL,
+    ERROR_INTERVAL,
+    WAR_END_MARGIN,
 )
 
-
-WARLOG_INTERVAL = timedelta(hours=24)
-CURRENTWAR_INTERVAL = timedelta(hours=6)
-INACCESSIBLE_INTERVAL = timedelta(days=7)
-ERROR_INTERVAL = timedelta(hours=1)
-WAR_END_MARGIN = timedelta(minutes=5)
+from scripts.tracking.gestionar_tracking import execute_sql
 
 
 def parse_timestamp(value):

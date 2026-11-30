@@ -5,13 +5,12 @@
 import argparse
 import re
 
-from scripts.tracking.gestionar_tracking import (
+from scripts.common.config import (
     CATALOG,
-    execute_sql,
+    USER_TRACKING_DAYS,
 )
 
-
-USER_TRACKING_DAYS = 30
+from scripts.tracking.gestionar_tracking import execute_sql
 
 
 def normalize_tag(value):

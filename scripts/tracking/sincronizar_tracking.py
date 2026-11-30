@@ -4,16 +4,14 @@
 
 import argparse
 import re
-
-from scripts.tracking.gestionar_tracking import (
+from scripts.common.config import (
     CATALOG,
-    execute_sql,
+    MIN_WARS,
+    ACTIVITY_WINDOW_DAYS,
+    TRACKING_DAYS,
 )
 
-
-MIN_WARS = 5
-ACTIVITY_WINDOW_DAYS = 30
-TRACKING_DAYS = 60
+from scripts.tracking.gestionar_tracking import execute_sql
 
 
 def build_source():

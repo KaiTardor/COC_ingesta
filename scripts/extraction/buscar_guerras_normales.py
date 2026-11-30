@@ -17,21 +17,7 @@ from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
-
-from dotenv import load_dotenv
-
-
-load_dotenv(
-    Path(__file__).resolve().parents[2]
-    / "infra"
-    / "n8n"
-    / ".env"
-)
-
-BASE = os.getenv(
-    "COC_API_BASE_URL",
-    "https://api.clashofclans.com/v1",
-).rstrip("/")
+from scripts.common.config import BASE
 
 
 def clan_tags(groups_file, month):

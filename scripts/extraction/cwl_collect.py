@@ -72,11 +72,7 @@ import fcntl
 from urllib.parse import quote
 from itertools import chain
 from itertools import islice
-
-BASE = os.getenv(
-    'COC_API_BASE_URL',
-    'https://api.clashofclans.com/v1'
-).rstrip('/')
+from scripts.common.config import BASE
 
 class BudgetExceeded(Exception): pass
 class NotFound(Exception): pass

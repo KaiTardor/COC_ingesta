@@ -3,37 +3,18 @@
 """Gestiona el seguimiento operacional de clanes."""
 
 import argparse
-import os
 import re
 
 from time import sleep, monotonic
-from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementState
-from dotenv import load_dotenv
 
-
-load_dotenv(
-    Path(__file__).resolve().parents[2]
-    / "infra"
-    / "n8n"
-    / ".env"
+from scripts.common.config import (
+    CATALOG,
+    WAREHOUSE_ID,
+    ENDPOINTS,
 )
-
-CATALOG = os.getenv(
-    "COC_DATABRICKS_CATALOG",
-    "dev_coc",
-)
-
-WAREHOUSE_ID = os.getenv(
-    "COC_DATABRICKS_WAREHOUSE_ID"
-)
-
-ENDPOINTS = {
-    "warlog",
-    "currentwar",
-}
 
 def execute_sql(statement):
     if not WAREHOUSE_ID:

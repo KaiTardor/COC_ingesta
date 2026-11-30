@@ -10,6 +10,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from scripts.common.config import CATALOG
 
 FILES = {
     "cwl": {
@@ -24,8 +25,6 @@ FILES = {
         "normal_war_details.ndjson": "normal_war_details_raw",
     },
 }
-
-CATALOG = os.getenv("COC_DATABRICKS_CATALOG", "dev_coc")
 
 
 def inventory(folder, season, batch, kind):

@@ -15,8 +15,9 @@ from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
+from scripts.common.config import BASE
+
 from scripts.extraction.buscar_guerras_normales import (
-    BASE,
     clan_tags,
     fetch_json,
     lock_root,
