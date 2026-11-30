@@ -80,3 +80,15 @@ LOCK_ROOT = DATA_ROOT / ".locks"
 
 # Gestión de temporadas
 MONTH_GRACE_DAYS = 7
+
+
+# Jobs de Databricks
+BRONZE_JOB_ID = os.getenv(
+    "COC_DATABRICKS_BRONZE_JOB_ID"
+)
+
+DBT_JOB_ID = os.getenv(
+    "COC_DATABRICKS_DBT_JOB_ID"
+)
+
+JOB_TIMEOUT_MINUTES = 60
