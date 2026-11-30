@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 
 
 load_dotenv(
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "infra"
     / "n8n"
     / ".env"
@@ -566,7 +566,7 @@ def main():
             )
 
         if args.tracking:
-            from scripts.gestionar_tracking import (
+            from scripts.tracking.gestionar_tracking import (
                 pending_clans,
             )
 

@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.buscar_guerras_normales import collect_to_root
-from scripts.exportar_warlog_incremental import read_captures
+from scripts.extraction.buscar_guerras_normales import collect_to_root
+from scripts.export.exportar_warlog_incremental import read_captures
 
 
 class TestCoberturaWarlog(unittest.TestCase):
@@ -36,12 +36,12 @@ class TestCoberturaWarlog(unittest.TestCase):
 
     def collect(self, summary, refresh=True):
         with patch(
-            "scripts.buscar_guerras_normales.collect_clan",
+            "scripts.extraction.buscar_guerras_normales.collect_clan",
             return_value=([], summary),
         ) as collector:
 
             with patch(
-                "scripts.buscar_guerras_normales.print_progress"
+                "scripts.extraction.buscar_guerras_normales.print_progress"
             ):
                 collect_to_root(
                     self.root,

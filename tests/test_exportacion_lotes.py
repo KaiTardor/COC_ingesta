@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.exportar_guerras_detalladas import exportar
-from scripts.ingestar_lote import inventory
+from scripts.export.exportar_guerras_detalladas import exportar
+from scripts.batches.ingestar_lote import inventory
 
 
 class TestExportacionLotes(unittest.TestCase):

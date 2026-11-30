@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 
 load_dotenv(
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "infra"
     / "n8n"
     / ".env"

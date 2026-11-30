@@ -2,7 +2,7 @@ import unittest
 
 from copy import deepcopy
 
-from scripts.exportar_warlog_incremental import (
+from scripts.export.exportar_warlog_incremental import (
     content_hash,
     war_key,
     coverage_key,

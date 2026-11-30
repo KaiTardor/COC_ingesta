@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from scripts.exportar_guerras_detalladas import (
+from scripts.export.exportar_guerras_detalladas import (
     capture_rank,
     content_hash,
     select_latest_captures,

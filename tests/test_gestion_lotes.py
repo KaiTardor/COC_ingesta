@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.gestion_lotes import next_batch
+from scripts.batches.gestion_lotes import next_batch
 
 
 class TestGestionLotes(unittest.TestCase):
