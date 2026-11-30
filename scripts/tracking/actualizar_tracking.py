@@ -22,6 +22,9 @@ from scripts.common.databricks import execute_sql
 
 from scripts.common.files import read_json
 
+from scripts.common.calendar import months_to_process
+from scripts.common.config import MONTH_GRACE_DAYS
+
 
 def parse_timestamp(value):
     timestamp = datetime.fromisoformat(value)
@@ -76,6 +79,28 @@ def read_currentwar_attempts(root):
                 "war_state": record.get("war_state"),
                 "war_end_at": war_end_at,
             })
+
+    return attempts
+
+
+def read_multimonth_attempts(root, months):
+    attempts = []
+
+    for month in sorted(set(months)):
+        directory = root / month
+
+        if not directory.is_dir():
+            print(f"{month}: sin capturas disponibles")
+            continue
+
+        observations = read_warlog_attempts(directory)
+
+        print(
+            f"{month}: "
+            f"{len(observations)} intentos disponibles"
+        )
+
+        attempts.extend(observations)
 
     return attempts
 
@@ -331,6 +356,18 @@ def main():
         action="store_true",
     )
 
+    seasons = parser.add_mutually_exclusive_group()
+
+    seasons.add_argument(
+        "--auto-month",
+        action="store_true",
+    )
+
+    seasons.add_argument(
+        "--month",
+        action="append",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -340,11 +377,28 @@ def main():
             )
 
         if args.endpoint == "warlog":
-            attempts = read_warlog_attempts(
-                args.root
-            )
+            if args.auto_month or args.month:
+                months = args.month or months_to_process(
+                    grace_days=MONTH_GRACE_DAYS
+                )
+
+                attempts = read_multimonth_attempts(
+                    args.root,
+                    months,
+                )
+
+            else:
+                attempts = read_warlog_attempts(
+                    args.root
+                )
 
         else:
+            if args.auto_month or args.month:
+                raise ValueError(
+                    "Currentwar utiliza una raíz común "
+                    "independiente de la temporada"
+                )
+
             attempts = read_currentwar_attempts(
                 args.root
             )

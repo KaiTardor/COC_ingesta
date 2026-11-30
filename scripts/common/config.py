@@ -76,3 +76,7 @@ EXPORT_ROOT = DATA_ROOT / "export"
 
 # Bloqueos compartidos
 LOCK_ROOT = DATA_ROOT / ".locks"
+
+
+# Gestión de temporadas
+MONTH_GRACE_DAYS = 7

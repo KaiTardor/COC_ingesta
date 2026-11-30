@@ -11,7 +11,10 @@ from pathlib import Path
 from random import Random
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from scripts.common.config import BASE
+from contextlib import ExitStack
+
+from scripts.common.config import BASE, MONTH_GRACE_DAYS
+from scripts.common.calendar import months_to_process
 
 from scripts.common.files import (
     read_json,
@@ -60,17 +63,15 @@ def warlog(tag, token):
         params["after"] = after
 
 
-def collect_clan(tag, month, token):
-    records = {}
+def collect_clan_months(tag, months, token):
+    records = {month: {} for month in months}
 
     oldest = newest = None
-
     status = "ok"
     error_reason = None
 
     try:
         for war in warlog(tag, token):
-
             end = war["endTime"]
 
             end_day = datetime.strptime(
@@ -90,13 +91,14 @@ def collect_clan(tag, month, token):
                 else max(newest, end_day)
             )
 
+            month = end_day.strftime("%Y-%m")
+
             opponent_tag = (
                 war.get("opponent") or {}
             ).get("tag")
 
-            # Excluir CWL y guerras ajenas al mes.
             if (
-                end_day.strftime("%Y-%m") != month
+                month not in records
                 or war.get("result") not in {
                     "win", "lose", "tie"
                 }
@@ -105,7 +107,7 @@ def collect_clan(tag, month, token):
             ):
                 continue
 
-            records[(end, opponent_tag)] = {
+            records[month][(end, opponent_tag)] = {
                 "month": month,
                 "clan_tag": tag,
                 "opponent_tag": opponent_tag,
@@ -114,9 +116,7 @@ def collect_clan(tag, month, token):
 
     except HTTPError as error:
         try:
-            error_reason = json.load(error).get(
-                "reason"
-            )
+            error_reason = json.load(error).get("reason")
 
         except (ValueError, AttributeError):
             error_reason = None
@@ -144,56 +144,43 @@ def collect_clan(tag, month, token):
         status = "error"
         error_reason = str(error)
 
-    month_start_seen = (
-        oldest is not None
-        and oldest.strftime("%Y-%m-%d")
-        <= f"{month}-01"
-    )
+    result = {}
 
-    summary = {
-        "clan_tag": tag,
-        "month": month,
-        "status": status,
-        "error_reason": error_reason,
-        "wars": len(records),
-        "oldest_log_day": (
-            oldest.isoformat()
-            if oldest
-            else None
-        ),
-        "newest_log_day": (
-            newest.isoformat()
-            if newest
-            else None
-        ),
-        "history_reaches_month_start": (
-            month_start_seen
-        ),
-    }
+    for month in months:
+        wars = list(records[month].values())
 
-    return list(records.values()), summary
+        summary = {
+            "clan_tag": tag,
+            "month": month,
+            "status": status,
+            "error_reason": error_reason,
+            "wars": len(wars),
+            "oldest_log_day": (
+                oldest.isoformat()
+                if oldest else None
+            ),
+            "newest_log_day": (
+                newest.isoformat()
+                if newest else None
+            ),
+            "history_reaches_month_start": (
+                oldest is not None
+                and oldest.isoformat() <= f"{month}-01"
+            ),
+        }
 
-    import fcntl
+        result[month] = wars, summary
 
-    root.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    return result
 
-    with (root / ".extraccion.lock").open("a") as lock:
 
-        try:
-            fcntl.flock(
-                lock,
-                fcntl.LOCK_EX | fcntl.LOCK_NB,
-            )
+def collect_clan(tag, month, token):
+    return collect_clan_months(
+        tag,
+        [month],
+        token,
+    )[month]
 
-        except BlockingIOError:
-            raise RuntimeError(
-                f"Ya hay una extracción escribiendo en {root}"
-            ) from None
-
-        yield
 
 def print_progress(index, total, summary, cached=False):
     source = " | guardado" if cached else ""
@@ -358,6 +345,136 @@ def collect_to_root(root, groups, month, tags, token, refresh):
     )
 
 
+def collect_automatic(root, months, tags, token):
+    roots = {
+        month: root / month
+        for month in months
+    }
+
+    inaccessible = retryable = 0
+
+    totals = {
+        month: 0
+        for month in months
+    }
+
+    with ExitStack() as stack:
+        for month, directory in sorted(roots.items()):
+            stack.enter_context(lock_root(directory))
+
+            (directory / "clanes").mkdir(exist_ok=True)
+            (directory / "intentos").mkdir(exist_ok=True)
+
+            manifest_path = directory / "manifest.json"
+            manifest_tags = set(tags)
+
+            if manifest_path.exists():
+                manifest = read_json(manifest_path)
+
+                if manifest["month"] != month:
+                    raise ValueError(
+                        f"Temporada incoherente: {directory}"
+                    )
+
+                manifest_tags.update(manifest["clan_tags"])
+
+            write_json_atomically(
+                manifest_path,
+                {
+                    "month": month,
+                    "groups_file": "tracking",
+                    "clan_tags": sorted(manifest_tags),
+                },
+            )
+
+        for index, tag in enumerate(tags, 1):
+            observations = collect_clan_months(
+                tag,
+                months,
+                token,
+            )
+
+            fetched_at = datetime.now(
+                timezone.utc
+            ).isoformat()
+
+            for month, (wars, summary) in observations.items():
+                directory = roots[month]
+
+                snapshot_path = (
+                    directory / "clanes" / f"{tag[1:]}.json"
+                )
+
+                attempt_path = (
+                    directory / "intentos" / f"{tag[1:]}.json"
+                )
+
+                previous = (
+                    read_json(snapshot_path)
+                    if snapshot_path.exists()
+                    else None
+                )
+
+                snapshot = {
+                    "coverage": summary,
+                    "fetched_at_utc": fetched_at,
+                    "records": wars,
+                }
+
+                attempt = {
+                    "coverage": summary,
+                    "fetched_at_utc": fetched_at,
+                }
+
+                if (
+                    summary["status"] == "ok"
+                    or previous is None
+                    or previous["coverage"]["status"] != "ok"
+                ):
+                    write_json_atomically(
+                        snapshot_path,
+                        snapshot,
+                    )
+
+                write_json_atomically(
+                    attempt_path,
+                    attempt,
+                )
+
+                if summary["status"] == "ok":
+                    totals[month] += len(wars)
+
+                print(f"Temporada {month} | ", end="")
+                print_progress(
+                    index,
+                    len(tags),
+                    summary,
+                )
+
+            status = observations[months[0]][1]["status"]
+
+            if status in {"http_403", "http_404"}:
+                inaccessible += 1
+
+            elif status != "ok":
+                retryable += 1
+
+            if status == "http_429":
+                print("Límite API alcanzado; ciclo detenido.")
+                break
+
+    for month, count in totals.items():
+        print(f"{month}: {count} perspectivas recuperadas")
+
+    print(f"Clanes inaccesibles: {inaccessible}")
+    print(f"Clanes con errores temporales: {retryable}")
+
+    return int(
+        retryable > 0
+        or inaccessible == len(tags)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__
@@ -379,10 +496,18 @@ def main():
         help="Consultar clanes activos desde Databricks",
     )
 
-    parser.add_argument(
+    season = parser.add_mutually_exclusive_group()
+
+    season.add_argument(
         "--month",
         default="2026-10",
         help="Mes de cierre UTC (YYYY-MM)",
+    )
+
+    season.add_argument(
+        "--auto-month",
+        action="store_true",
+        help="Procesar automáticamente las temporadas UTC",
     )
 
     parser.add_argument(
@@ -414,6 +539,18 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if args.auto_month:
+        if not args.tracking or args.root is None:
+            parser.error("--auto-month requiere --tracking y --root")
+
+        months = months_to_process(
+            grace_days=MONTH_GRACE_DAYS
+        )
+
+        args.month = months[-1]
+
+        print("Temporadas seleccionadas:", ", ".join(months))
 
     try:
         month = datetime.strptime(
@@ -490,6 +627,14 @@ def main():
 
     if args.root is not None:
         try:
+            if args.auto_month:
+                return collect_automatic(
+                    args.root,
+                    months,
+                    tags,
+                    token,
+                )
+
             with lock_root(args.root):
                 return collect_to_root(
                     args.root,
