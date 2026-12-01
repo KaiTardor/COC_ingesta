@@ -3,15 +3,13 @@ name: COC Python CI
 on:
   push:
     branches:
-      - feat_databricks
+      - develop
       - main
-    paths:
-      - 'scripts/**'
-      - 'tests/**'
-      - 'requirements.txt'
-      - '.github/workflows/ci.yml'
 
   pull_request:
+    branches:
+      - develop
+      - main
 
 permissions:
   contents: read
