@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 # Rutas del proyecto
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-ENV_PATH = PROJECT_ROOT / "infra" / "n8n" / ".env"
+ENV_PATH = PROJECT_ROOT / ".env"
 
 load_dotenv(ENV_PATH)
 
