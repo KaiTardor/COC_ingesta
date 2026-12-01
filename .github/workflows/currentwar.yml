@@ -1,0 +1,20 @@
+name: COC DEV CURRENTWAR
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: '35 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  run-pipeline:
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      flow: currentwar
+      max_clans: 100
+      max_requests: 3000
+      max_per_division: 24
+    secrets: inherit
