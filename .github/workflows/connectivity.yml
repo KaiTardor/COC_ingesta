@@ -214,3 +214,62 @@ jobs:
 
           print(f"Entries sampled: {len(entries)}")
           PY
+
+      - name: Test remote persistence
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import tempfile
+
+          from pathlib import Path
+          from uuid import uuid4
+          from time import monotonic
+
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.core import Config
+
+          client = WorkspaceClient(
+              config=Config(http_timeout_seconds=60)
+          )
+
+          root = "/Volumes/dev_coc/landing/raw_files"
+          destination = f"{root}/_test_{uuid4().hex}.txt"
+
+          content = b"COC remote persistence check"
+          expected = hashlib.sha256(content).hexdigest()
+
+          with tempfile.TemporaryDirectory() as temp:
+              source = Path(temp) / "test.txt"
+              source.write_bytes(content)
+
+              start = monotonic()
+
+              client.files.upload_from(
+                  destination,
+                  str(source),
+                  overwrite=False,
+              )
+
+              print(f"Upload: SUCCESS | {monotonic()-start:.2f}s")
+
+              try:
+                  start = monotonic()
+
+                  with client.files.download(destination).contents as stream:
+                      downloaded = stream.read()
+
+                  print(f"Download: SUCCESS | {monotonic()-start:.2f}s")
+
+                  actual = hashlib.sha256(downloaded).hexdigest()
+
+                  assert actual == expected
+
+                  print("SHA-256 verification: SUCCESS")
+
+              finally:
+                  client.files.delete(destination)
+                  print("Temporary file cleanup: SUCCESS")
+
+          print("Remote persistence: SUCCESS")
+          PY
