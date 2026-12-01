@@ -148,4 +148,22 @@ def publish_batch(
         if destination.exists():
             raise FileExistsError(destination)
 
+        from scripts.common.remote_snapshots import (
+            enabled,
+            persist_batch,
+        )
+
+        if enabled():
+            if run_id is None:
+                raise RuntimeError(
+                    "La publicación remota requiere un ciclo"
+                )
+
+            persist_batch(
+                run_id,
+                month,
+                batch,
+                temporary,
+            )
+
         temporary.rename(destination)

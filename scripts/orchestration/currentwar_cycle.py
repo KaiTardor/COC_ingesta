@@ -1,3 +1,5 @@
+from scripts.orchestration.run_context import save_context
+
 """Orquestación recuperable de guerras normales detalladas."""
 
 import argparse
@@ -179,10 +181,7 @@ def reconcile_seasons(context):
 
     context["seasons"] = seasons
 
-    write_json_atomically(
-        RUNS_ROOT / context["run_id"] / "context.json",
-        context,
-    )
+    save_context(context)
 
     return context
 
@@ -197,10 +196,19 @@ def export_cycle(context):
     with single_runner():
         with lock_root(root):
 
-            for folder in published_batches(run_id):
+            published = published_batches(run_id)
+
+            for folder in published:
                 register_batch(run_id, folder)
 
             for month in context["seasons"]:
+                if any(
+                    folder.parent.name == month
+                    for folder in published
+                ):
+                    print(f"Lote ya publicado: {month}")
+                    continue
+
 
                 if not (root / month).is_dir():
                     continue
@@ -248,6 +256,7 @@ def update_tracking(context):
             "--execute",
         ],
         check=True,
+        stdout=sys.stderr,
     )
 
 

@@ -58,6 +58,36 @@ def next_batch(export_root, month):
     for batch in reserved_batches(export_root, month):
         numbers.append(int(batch[5:]))
 
+    from scripts.common.remote_storage import (
+        enabled,
+        remote_batches,
+    )
+
+    if enabled():
+        from scripts.common.databricks import execute_sql
+        from scripts.common.config import CATALOG
+        from scripts.orchestration.pipeline_state import literal
+
+        for name in remote_batches(month):
+            if re.fullmatch(r"lote_\d+", name):
+                numbers.append(int(name[5:]))
+
+        rows = execute_sql(f"""
+            select distinct batch
+            from {CATALOG}.control.pipeline_batches
+            where season = {literal(month)}
+
+            union
+
+            select distinct batch
+            from {CATALOG}.bronze.coc_load_files
+            where season = {literal(month)}
+        """)
+
+        for (name,) in rows:
+            if re.fullmatch(r"lote_\d+", name):
+                numbers.append(int(name[5:]))
+
     next_number = max(numbers, default=0) + 1
 
     return f"lote_{next_number:03d}"

@@ -188,6 +188,14 @@ def recover_batch(
                     f"Bronze no verificado: {batch}"
                 )
 
+            from scripts.common.remote_export_index import (
+                enabled,
+                index_batch,
+            )
+
+            if enabled():
+                index_batch(folder, manifest)
+
             advance_batch(
                 season,
                 batch,

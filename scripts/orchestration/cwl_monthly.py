@@ -1,3 +1,5 @@
+from scripts.orchestration.run_context import save_context
+
 """Orquestación recuperable de las temporadas CWL."""
 
 import argparse
@@ -79,10 +81,7 @@ def start_cycle(month, root, previous, mode, budget, cap):
         "cap": cap,
     }
 
-    write_json_atomically(
-        RUNS_ROOT / run_id / "context.json",
-        context,
-    )
+    save_context(context)
 
     create_run(
         pipeline="cwl",
@@ -137,6 +136,7 @@ def extract_cycle(context):
     subprocess.run(
         command,
         check=True,
+        stdout=sys.stderr,
     )
 
 

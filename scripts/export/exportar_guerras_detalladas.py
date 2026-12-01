@@ -221,7 +221,15 @@ def export_row(root, path, record):
 def exportar(root, month, out, export_root, run_id=None):
     captures = read_captures(root, month)
     selected = select_latest_captures(captures)
-    exported = read_exported_batches(export_root, month)
+    from scripts.common.remote_export_index import (
+        enabled,
+        previous_details,
+    )
+
+    if enabled():
+        exported = previous_details(month, selected)
+    else:
+        exported = read_exported_batches(export_root, month)
 
     pending, stats = select_pending_captures(
         selected,

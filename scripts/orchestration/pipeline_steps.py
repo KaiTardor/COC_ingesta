@@ -1,0 +1,544 @@
+"""Interfaz de ejecución por etapas para n8n."""
+
+import argparse
+import json
+import sys
+import traceback
+
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from scripts.common.config import LOCK_ROOT
+from scripts.common.files import lock_root
+
+from scripts.batches.ingestar_lote import (
+    single_runner,
+    upload_batch,
+)
+
+from scripts.orchestration.pipeline import (
+    FLOWS,
+    start_tracking_flow,
+    start_cwl_flow,
+)
+
+from scripts.orchestration.pipeline_state import (
+    get_run,
+    get_batches,
+    pending_runs,
+    advance_run,
+    advance_batch,
+    resume_run,
+    fail_run,
+)
+
+from scripts.orchestration.run_context import (
+    load_context,
+)
+
+from scripts.orchestration.recuperar_pipeline import (
+    validate_local_batch,
+    recover_batch,
+)
+
+from scripts.orchestration.pipeline_jobs import (
+    execute_dbt,
+)
+
+from scripts.orchestration.normal_wars_daily import (
+    sync_tracking,
+)
+
+
+from scripts.common.remote_snapshots import (
+    enabled as remote_enabled,
+    persist_capture,
+    restore_capture,
+    restore_batches,
+)
+
+from scripts.common.remote_export_index import (
+    enabled as remote_index_enabled,
+)
+
+
+STAGES = [
+    "STARTED",
+    "EXTRACTED",
+    "EXPORTED",
+    "BRONZE_LOADED",
+    "DBT_BUILT",
+    "COMPLETED",
+]
+
+REQUIREMENTS = {
+    "extract": ("STARTED", "EXTRACTED"),
+    "export": ("EXTRACTED", "EXPORTED"),
+    "upload": ("EXPORTED", None),
+    "bronze": ("EXPORTED", "BRONZE_LOADED"),
+    "dbt": ("BRONZE_LOADED", "DBT_BUILT"),
+    "finalize": ("DBT_BUILT", "COMPLETED"),
+}
+
+
+def result(run_id, action, skipped=False):
+    run = get_run(run_id)
+    batches = get_batches(run_id)
+
+    return {
+        "action": action,
+        "run_id": run_id,
+        "flow": run["pipeline"],
+        "stage": run["stage"],
+        "status": run["status"],
+        "has_work": run["status"] != "SUCCESS",
+        "skipped": skipped,
+        "seasons": run["seasons"],
+        "clans_queried": run["clans_queried"],
+        "has_batches": bool(batches),
+        "batch_count": len(batches),
+        "batches": [
+            {
+                "season": batch["season"],
+                "batch": batch["batch"],
+                "stage": batch["stage"],
+            }
+            for batch in batches
+        ],
+    }
+
+
+def prepare(args):
+    runs = pending_runs()
+
+    if len(runs) > 1:
+        raise RuntimeError(
+            "Existe más de un ciclo pendiente"
+        )
+
+    if runs:
+        run = runs[0]
+
+        return result(
+            run["run_id"],
+            "prepare",
+        )
+
+    if args.flow == "cwl":
+        run_id = start_cwl_flow(args)
+
+    else:
+        run_id = start_tracking_flow(
+            args.flow,
+            args.max_clans,
+            True,
+        )
+
+    if run_id is None:
+        return {
+            "action": "prepare",
+            "flow": args.flow,
+            "run_id": None,
+            "has_work": False,
+            "status": "NO_WORK",
+        }
+
+    return result(run_id, "prepare")
+
+
+def checked_context(run):
+    context = load_context(run["run_id"])
+
+    if run["pipeline"] == "currentwar":
+        if run["stage"] == "STARTED":
+            context["seasons"] = sorted(
+                set(context["seasons"])
+                | set(run["seasons"])
+            )
+
+    if (
+        context["pipeline"] != run["pipeline"]
+        or context["seasons"] != run["seasons"]
+        or context["capture_root"] != run["capture_root"]
+    ):
+        raise RuntimeError(
+            "Contexto local y estado operacional incoherentes"
+        )
+
+    return context
+
+
+def extract(run, context):
+    flow = run["pipeline"]
+    module = FLOWS[flow]
+
+    if remote_enabled():
+
+        if restore_capture(context):
+            count = len(context["clans"])
+
+        else:
+            count = module.extract_cycle(context)
+
+            persist_capture(context)
+
+    else:
+        count = module.extract_cycle(context)
+
+    if flow == "currentwar":
+        module.reconcile_seasons(context)
+
+    if flow == "cwl":
+        advance_run(
+            run["run_id"],
+            "EXTRACTED",
+        )
+    else:
+        advance_run(
+            run["run_id"],
+            "EXTRACTED",
+            clans_queried=count,
+        )
+
+
+def export(run, context):
+
+    if remote_enabled():
+        restore_capture(
+            context,
+            required=True,
+        )
+
+        restore_batches(context)
+
+    FLOWS[run["pipeline"]].export_cycle(context)
+
+    advance_run(
+        run["run_id"],
+        "EXPORTED",
+    )
+
+
+def upload(run):
+    for batch in get_batches(run["run_id"]):
+
+        if batch["stage"] != "CLOSED":
+            continue
+
+        with single_runner():
+
+            folder, manifest = validate_local_batch(
+                batch
+            )
+
+            upload_batch(
+                folder,
+                manifest,
+            )
+
+            advance_batch(
+                batch["season"],
+                batch["batch"],
+                "UPLOADED",
+            )
+
+
+def bronze(run, retry_failed=False):
+    run_id = run["run_id"]
+    batches = get_batches(run_id)
+
+    if any(
+        batch["stage"] == "CLOSED"
+        for batch in batches
+    ):
+        raise RuntimeError(
+            "Existen lotes pendientes de subir a Landing"
+        )
+
+    for batch in batches:
+        recover_batch(
+            batch,
+            retry_failed=retry_failed,
+        )
+
+    batches = get_batches(run_id)
+
+    if any(
+        batch["stage"] not in {
+            "BRONZE_LOADED",
+            "DBT_BUILT",
+        }
+        for batch in batches
+    ):
+        raise RuntimeError(
+            "Existen lotes pendientes de Bronze"
+        )
+
+    advance_run(
+        run_id,
+        "BRONZE_LOADED",
+    )
+
+
+def dbt(run, retry_failed=False):
+    run_id = run["run_id"]
+    batches = get_batches(run_id)
+
+    if batches:
+        execute_dbt(
+            run_id,
+            retry_failed=retry_failed,
+        )
+
+        for batch in batches:
+            advance_batch(
+                batch["season"],
+                batch["batch"],
+                "DBT_BUILT",
+            )
+
+    else:
+        print("Sin lotes. Se omite dbt.")
+
+    advance_run(
+        run_id,
+        "DBT_BUILT",
+    )
+
+
+def finalize(run, context):
+    run_id = run["run_id"]
+    flow = run["pipeline"]
+
+    if flow in {"warlog", "currentwar"}:
+        FLOWS[flow].update_tracking(context)
+
+    if get_batches(run_id):
+        sync_tracking()
+
+    advance_run(
+        run_id,
+        "COMPLETED",
+    )
+
+
+def process_step(args):
+    run_id = args.run_id
+    action = args.step
+
+    run = get_run(run_id)
+
+    if run["status"] == "SUCCESS":
+        return result(
+            run_id,
+            action,
+            skipped=True,
+        )
+
+    pending = pending_runs()
+
+    if (
+        len(pending) != 1
+        or pending[0]["run_id"] != run_id
+    ):
+        raise RuntimeError(
+            "El ciclo no es el ciclo operacional activo"
+        )
+
+    required, target = REQUIREMENTS[action]
+
+    current_index = STAGES.index(run["stage"])
+    required_index = STAGES.index(required)
+
+    if current_index > required_index:
+        return result(
+            run_id,
+            action,
+            skipped=True,
+        )
+
+    if current_index < required_index:
+        raise RuntimeError(
+            f"{action} requiere {required}; "
+            f"estado actual: {run['stage']}"
+        )
+
+    context = checked_context(run)
+
+    if run["status"] == "FAILED":
+        resume_run(run_id)
+
+    try:
+
+        if remote_enabled():
+
+            if run["pipeline"] == "cwl":
+                raise RuntimeError(
+                    "Persistencia remota CWL pendiente"
+                )
+
+            if action in {"upload", "bronze"}:
+                restore_batches(
+                    context,
+                    required=True,
+                )
+
+            elif action == "finalize":
+                restore_capture(
+                    context,
+                    required=True,
+                )
+
+        if action == "extract":
+            extract(run, context)
+
+        elif action == "export":
+            export(run, context)
+
+        elif action == "upload":
+            upload(run)
+
+        elif action == "bronze":
+            bronze(
+                run,
+                retry_failed=args.retry_failed,
+            )
+
+        elif action == "dbt":
+            dbt(
+                run,
+                retry_failed=args.retry_failed,
+            )
+
+        elif action == "finalize":
+            finalize(run, context)
+
+    except Exception as error:
+
+        try:
+            fail_run(
+                run_id,
+                action.upper(),
+                str(error),
+            )
+        except Exception:
+            traceback.print_exc()
+
+        raise
+
+    return result(run_id, action)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__
+    )
+
+    parser.add_argument(
+        "--step",
+        required=True,
+        choices=[
+            "prepare",
+            *REQUIREMENTS,
+        ],
+    )
+
+    parser.add_argument(
+        "--flow",
+        choices=FLOWS,
+    )
+
+    parser.add_argument("--run-id")
+
+    parser.add_argument(
+        "--max-clans",
+        type=int,
+        default=5,
+    )
+
+    parser.add_argument("--month")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--previous", type=Path)
+
+    parser.add_argument(
+        "--mode",
+        choices=["discover", "extract"],
+        default="discover",
+    )
+
+    parser.add_argument(
+        "--max-requests",
+        type=int,
+        default=3000,
+    )
+
+    parser.add_argument(
+        "--max-per-division",
+        type=int,
+        default=24,
+    )
+
+    parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+    )
+
+    args = parser.parse_args()
+    args.execute = True
+
+    if remote_enabled() != remote_index_enabled():
+        parser.error(
+            "El almacenamiento y el índice remoto "
+            "deben habilitarse conjuntamente"
+        )
+
+    if remote_enabled() and args.flow == "cwl":
+        parser.error(
+            "CWL remoto todavía no está habilitado"
+        )
+
+    if args.step == "prepare":
+        if not args.flow:
+            parser.error("prepare requiere --flow")
+
+    elif not args.run_id:
+        parser.error("La etapa requiere --run-id")
+
+    if (
+        args.max_clans < 0
+        or args.max_requests < 1
+        or args.max_per_division < 1
+    ):
+        parser.error("Límites no válidos")
+
+    try:
+        # Mantener stdout reservado para el JSON.
+        with redirect_stdout(sys.stderr):
+
+            with lock_root(LOCK_ROOT / "pipeline"):
+
+                if args.step == "prepare":
+                    output = prepare(args)
+
+                else:
+                    output = process_step(args)
+
+        print(
+            json.dumps(
+                output,
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+
+    except Exception as error:
+        traceback.print_exc()
+
+        parser.exit(
+            1,
+            f"Etapa detenida: {error}\n",
+        )
+
+
+if __name__ == "__main__":
+    main()

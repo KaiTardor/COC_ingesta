@@ -25,6 +25,20 @@ from scripts.orchestration.pipeline_state import (
 )
 
 
+from scripts.common.remote_storage import (
+    enabled,
+    save_context as persist_context,
+    restore_context,
+)
+
+
+def save_context(context):
+    persist_context(
+        context,
+        context_path(context["run_id"]),
+    )
+
+
 def context_path(run_id):
     run_id = str(UUID(str(run_id)))
 
@@ -112,7 +126,7 @@ def create_context(
         exist_ok=True,
     )
 
-    write_json_atomically(path, context)
+    save_context(context)
 
     return context
 
@@ -120,7 +134,10 @@ def create_context(
 def load_context(run_id):
     path = context_path(run_id)
 
-    context = read_json(path)
+    if enabled():
+        context = restore_context(run_id, path)
+    else:
+        context = read_json(path)
 
     if context["run_id"] != str(run_id):
         raise RuntimeError("Contexto incoherente")
@@ -155,10 +172,7 @@ def reserve_batch(run_id, season, batch):
 
     context["reserved_batches"].append(key)
 
-    write_json_atomically(
-        context_path(run_id),
-        context,
-    )
+    save_context(context)
 
     return context
 

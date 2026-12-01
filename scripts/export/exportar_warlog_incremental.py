@@ -318,13 +318,25 @@ def exportar(
     export_root,
     run_id=None,
 ):
-    previous_wars, previous_coverage = (
-        read_exported_batches(export_root, month)
+    from scripts.common.remote_export_index import (
+        enabled,
+        previous_warlog,
     )
 
     current_wars, current_coverage = (
         read_captures(root, month)
     )
+
+    if enabled():
+        previous_wars, previous_coverage = previous_warlog(
+            month,
+            current_wars,
+            current_coverage,
+        )
+    else:
+        previous_wars, previous_coverage = (
+            read_exported_batches(export_root, month)
+        )
 
     wars, stats = select_pending_wars(
         current_wars,

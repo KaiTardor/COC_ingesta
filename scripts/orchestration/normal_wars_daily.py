@@ -197,10 +197,19 @@ def export_cycle(context):
     with single_runner():
 
         # Recuperar lotes publicados antes de una interrupción.
-        for folder in published_batches(run_id):
+        published = published_batches(run_id)
+
+        for folder in published:
             register_batch(run_id, folder)
 
         for month in context["seasons"]:
+            if any(
+                folder.parent.name == month
+                for folder in published
+            ):
+                print(f"Lote ya publicado: {month}")
+                continue
+
             directory = root / month
 
             if not (directory / "manifest.json").is_file():
@@ -264,6 +273,7 @@ def update_tracking(context):
     subprocess.run(
         command,
         check=True,
+        stdout=sys.stderr,
     )
 
 
@@ -276,6 +286,7 @@ def sync_tracking():
             "--execute",
         ],
         check=True,
+        stdout=sys.stderr,
     )
 
 
