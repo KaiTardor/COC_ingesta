@@ -29,6 +29,11 @@ CATALOG = os.getenv(
     "dev_coc",
 )
 
+RAW_CATALOG = os.getenv(
+    "COC_DATABRICKS_RAW_CATALOG",
+    CATALOG,
+)
+
 WAREHOUSE_ID = os.getenv(
     "COC_DATABRICKS_WAREHOUSE_ID"
 )

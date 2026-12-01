@@ -2,6 +2,7 @@
 
 from scripts.common.config import (
     CATALOG,
+    RAW_CATALOG,
     BRONZE_JOB_ID,
     DBT_JOB_ID,
     JOB_TIMEOUT_MINUTES,
@@ -80,6 +81,7 @@ def execute_bronze(
             BRONZE_JOB_ID,
             {
                 "catalog": CATALOG,
+                "raw_catalog": RAW_CATALOG,
                 "season": season,
                 "batch": batch,
             },

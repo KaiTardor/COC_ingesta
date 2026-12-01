@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from scripts.common.config import CATALOG, LOCK_ROOT
+from scripts.common.config import RAW_CATALOG, LOCK_ROOT
 
 FILES = {
     "cwl": {
@@ -136,14 +136,14 @@ def upload_file(client, source, destination, expected_hash):
 def upload_batch(folder, manifest):
     from databricks.sdk import WorkspaceClient
 
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", CATALOG):
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", RAW_CATALOG):
         raise ValueError("Nombre de catálogo no válido")
 
     client = WorkspaceClient()
 
     season = manifest["season"]
     batch = manifest["batch"]
-    root = f"/Volumes/{CATALOG}/landing/raw_files"
+    root = f"/Volumes/{RAW_CATALOG}/landing/raw_files"
 
     season_path = f"{root}/{season}"
     batch_path = f"{season_path}/{batch}"

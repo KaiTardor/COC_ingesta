@@ -5,6 +5,7 @@ import json
 
 from scripts.common.config import (
     CATALOG,
+    RAW_CATALOG,
     EXPORT_ROOT,
     BRONZE_JOB_ID,
     JOB_TIMEOUT_MINUTES,
@@ -77,6 +78,7 @@ def process_batch(season, batch, execute=False):
 
     parameters = {
         "catalog": CATALOG,
+        "raw_catalog": RAW_CATALOG,
         "season": season,
         "batch": batch,
     }

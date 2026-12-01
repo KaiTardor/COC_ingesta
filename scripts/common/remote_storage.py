@@ -10,7 +10,7 @@ from uuid import UUID
 
 from databricks.sdk.errors import NotFound
 
-from scripts.common.config import CATALOG
+from scripts.common.config import CATALOG, RAW_CATALOG
 from scripts.common.databricks import (
     workspace_client,
     retry_http,
@@ -20,7 +20,7 @@ from scripts.common.files import write_json_atomically
 
 ROOT = f"/Volumes/{CATALOG}/landing"
 
-RAW_ROOT = f"{ROOT}/raw_files"
+RAW_ROOT = f"/Volumes/{RAW_CATALOG}/landing/raw_files"
 CAPTURES_ROOT = f"{ROOT}/captures"
 CONTEXTS_ROOT = f"{ROOT}/run_contexts"
 
