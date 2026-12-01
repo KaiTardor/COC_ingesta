@@ -1,136 +1,554 @@
-# Clash of Clans · Ingesta de CWL y guerras normales
+# Clash of Clans — Data Ingestion Pipeline
 
-Este repositorio captura datos de la API de Clash of Clans y prepara los lotes NDJSON para Snowflake. La muestra permite analizar cuántos ataques usa cada clan, cuántas estrellas consigue por ataque y cómo varía su rendimiento según la ronda, la división y el ayuntamiento rival. El modelado y las transformaciones de dbt se mantienen en `COC_Medallion`.
+Pipeline de ingeniería de datos orientado al análisis del rendimiento
+competitivo de clanes y jugadores de Clash of Clans.
 
-La primera captura corresponde a **octubre de 2026**. El objetivo fue obtener 24 grupos por división. En Leyenda se consiguieron menos. Las comparativas describen los grupos accesibles incluidos en la muestra.
+El sistema automatiza la extracción, persistencia, validación e ingesta
+de datos mediante Python, GitHub Actions y Databricks, utilizando una
+arquitectura Medallion y transformaciones gestionadas con dbt.
 
-| Paso | Función | Resultado |
-|---|---|---|
-| 1 | Descubrir y capturar CWL | Manifiesto, grupos y guerras en `cwl/` |
-| 2 | Exportar CWL | `groups.ndjson` y `wars.ndjson` |
-| 3 | Capturar guerras normales de los clanes del mes | Manifiesto y JSON por clan en `wars/` |
-| 4 | Exportar guerras normales y cobertura | `guerras_normales.ndjson` y `normal_war_coverage.ndjson` |
+El modelado analítico se mantiene en el repositorio complementario
+[COC_Medallion](https://github.com/KaiTardor/COC_Medallion).
 
-## Preparación
+## 1. Objetivos
 
-Ejecuta los comandos desde la raíz del repositorio en Linux o WSL. Los ejemplos usan las carpetas existentes de noviembre. Define estas variables en la misma terminal:
+- Analizar el rendimiento de clanes en CWL y guerras normales.
+- Estudiar la contribución individual de los jugadores.
+- Comparar resultados según división, modalidad y nivel de ayuntamiento.
+- Mantener un histórico incremental de guerras, participantes y ataques.
+- Monitorizar dinámicamente clanes según actividad y accesibilidad.
+- Automatizar el procesamiento sin depender de infraestructura local.
+- Garantizar la integridad y recuperación de las ingestas.
 
-```bash
-cd /mnt/c/Users/haowe/Desktop/COC
-python3 -m pip install requests
+## 2. Arquitectura
 
-MES=2026-11
-CWL=cwl/cwl_nov2026_def
-CWL_ANTERIOR=cwl/cwl_oct2026_def
-NORMALES=wars/wars_nov2026_def
-EXPORT="export/$MES"
-LOTE_CWL=lote_001
-LOTE_NORMALES=lote_002
+```mermaid
+flowchart TD
+    API[Clash of Clans API / RoyaleAPI]
+    GHA[GitHub Actions]
+    CWL[Extracción CWL]
+    WL[Warlog]
+    CW[Currentwar]
+    CAP[Capturas temporales]
+    EXP[Exportación y cierre de lotes]
+    VOL[Unity Catalog Volumes]
+    IDX[Índice de exportación]
+    CTRL[Control operacional]
+    TRACK[Clan Tracking]
+    BRONZE[Bronze - PySpark]
+    STG[Staging - dbt]
+    SILVER[Silver - dbt]
+    GOLD[Gold - dbt]
+    SERVING[Serving Layer - Previsto]
+    APP[Streamlit - Previsto]
+
+    GHA --> CWL
+    GHA --> WL
+    GHA --> CW
+
+    API --> CWL
+    API --> WL
+    API --> CW
+
+    CWL --> CAP
+    WL --> CAP
+    CW --> CAP
+
+    CAP --> EXP
+    IDX --> EXP
+    EXP --> VOL
+    VOL --> BRONZE
+    BRONZE --> IDX
+    BRONZE --> STG
+    STG --> SILVER
+    SILVER --> GOLD
+
+    SILVER --> TRACK
+    TRACK --> WL
+    TRACK --> CW
+
+    GHA <--> CTRL
+    CAP -.-> VOL
+
+    GOLD -.-> SERVING
+    SERVING -.-> APP
 ```
 
-Para consultar la API, utiliza una conexión cuya IP pública esté autorizada para el token. Si aún tienes que cargarlo en la terminal:
+GitHub Actions proporciona entornos de ejecución temporales.
+Los archivos necesarios para recuperar un ciclo se almacenan
+remotamente en Databricks.
 
-```bash
-read -rsp 'Token de la API de CoC: ' COC_API_TOKEN
-echo
-export COC_API_TOKEN
-```
+El ordenador de desarrollo no necesita permanecer encendido
+durante la ejecución del pipeline.
 
-Los scripts se versionan en Git. Las capturas, semillas de temporada y exportaciones se conservan como datos de trabajo fuera del repositorio remoto.
+## 3. Stack tecnológico
 
-## 1. Descubrir y capturar CWL
-
-```bash
-python3 cwl_collect.py discover \
-  --season "$MES" --root "$CWL" --previous "$CWL_ANTERIOR" \
-  --search-pages 10 --min-members 15 --max-per-division 24
-```
-
-Cada tag candidato puede revelar un grupo entero. El descubrimiento deduplica los grupos. Un grupo de ocho clanes con siete rondas y cuatro enfrentamientos por ronda genera 28 JSON de guerra con ambos bandos. `--previous` aporta tags de la temporada anterior y `--search-pages` amplía la búsqueda en la API.
-
-Si hay catálogo de ClashSpot, colócalo en `$CWL/seeds_used.json` y repite el descubrimiento. Mientras falta el ranking, el extractor puede verificar la división de un grupo activo del mes mediante el perfil de un clan y una segunda consulta al grupo. Si falta evidencia, guarda el grupo en `_unclassified/`. El cupo se aplica a grupos con división verificada. La división anterior sirve como referencia histórica.
-
-Para completar guerras pendientes de grupos conocidos y consultar el avance:
-
-```bash
-python3 cwl_collect.py extract \
-  --season "$MES" --root "$CWL" --max-requests 6000 --max-per-division 24
-
-python3 cwl_collect.py status \
-  --season "$MES" --root "$CWL" --max-per-division 24
-```
-
-Al alcanzar el presupuesto de peticiones, puedes repetir la operación. El extractor reutiliza las guerras guardadas como `warEnded`. En `$CWL/`, consulta `manifest.json` para los grupos e intentos, `guerras_index.json` para las rondas y el estado de cada guerra, y `seeds_used.json` para las semillas. Al mover una captura, revisa las rutas absolutas guardadas en el índice. El generador auxiliar `semillas_altas_nov2026.py` es específico de noviembre y su variable `ROOT` debe apuntar a `cwl/cwl_nov2026_def`.
-
-## 2. Exportar los grupos y guerras CWL
-
-El exportador incluye grupos clasificados y guerras finalizadas. Construye la carpeta de salida tomando el directorio padre de la captura. Con la estructura actual escribe en `cwl/export/`. Este bloque genera el lote y lo mueve a `export/` en la raíz del proyecto. Si el lote final ya existe, puedes usarlo directamente en el paso 3.
-
-```bash
-(
-  set -e
-  destino="$EXPORT/$LOTE_CWL"
-  generado="$(dirname "$CWL")/export/$MES/$LOTE_CWL"
-  if [ -e "$destino" ]; then
-    echo "Ya existe el lote CWL: $destino"
-    exit 0
-  fi
-  python3 export_cwl.py --root "$CWL" --batch "$LOTE_CWL"
-  mkdir -p "$EXPORT"
-  mv -T -- "$generado" "$destino"
-)
-```
-
-El resultado es `export/2026-11/lote_001/{groups,wars}.ndjson`. Si amplías una captura y quieres publicar otra versión, asigna un nombre de lote nuevo antes de exportar.
-
-## 3. Capturar el historial mensual de guerras normales
-
-La lista de clanes procede del `groups.ndjson` del paso 2. El mes se selecciona por la fecha de fin de las guerras en UTC.
-
-```bash
-python3 buscar_guerras_normales.py \
-  --groups "$EXPORT/$LOTE_CWL/groups.ndjson" \
-  --month "$MES" --root "$NORMALES" --max-clans 0
-```
-
-`--max-clans 0` procesa todos los clanes. Para una prueba con cinco, usa `--max-clans 5` y una raíz de prueba independiente. Para reanudar una captura, repite el comando con la misma raíz.
-
-Para una observación nueva, por ejemplo el **cierre de noviembre el 1 de diciembre**, conserva `MES=2026-11` y usa una raíz y un lote nuevos. Así también se conserva la captura de mitad de mes:
-
-```bash
-NORMALES=wars/wars_nov2026_cierre
-LOTE_NORMALES=lote_003
-python3 buscar_guerras_normales.py \
-  --groups "$EXPORT/$LOTE_CWL/groups.ndjson" \
-  --month "$MES" --root "$NORMALES" --max-clans 0
-```
-
-También existe `--refresh` para volver a consultar los clanes dentro de una misma raíz. Si falla la actualización de un clan que ya tenía una descarga correcta, el extractor conserva el JSON anterior.
-
-## 4. Exportar guerras normales y cobertura
-
-Ejecuta los dos exportadores sobre la misma captura y con el mismo destino. Hazlo al terminar la captura y antes de cargar el lote en Snowflake:
-
-```bash
-python3 exportar_guerras_normales.py \
-  --root "$NORMALES" --out "$EXPORT/$LOTE_NORMALES" &&
-python3 exportar_cobertura_guerras_normales.py \
-  --root "$NORMALES" --out "$EXPORT/$LOTE_NORMALES"
-```
-
-`guerras_normales.ndjson` recoge las guerras desde la perspectiva del clan consultado. `normal_war_coverage.ndjson` recoge el estado de las capturas guardadas, incluidas las consultas correctas con cero guerras y los fallos registrados. Para contar los registros de ambos lotes:
-
-```bash
-wc -l "$EXPORT/$LOTE_CWL/"*.ndjson "$EXPORT/$LOTE_NORMALES/"*.ndjson
-```
-
-## Calendario y entrega a Snowflake
-
-El calendario previsto para GitHub Actions contempla CWL a mitad de mes, una captura parcial de guerras normales tras completar CWL y otra de cierre el día 1 para el mes anterior. Ambos flujos admitirán ejecución manual. Los cuatro pasos anteriores ya se pueden ejecutar desde la terminal. La subida automática de los lotes a Bronze y el disparo posterior de dbt corresponden a la integración del workflow.
-
-| Fichero NDJSON | Tabla de destino en Bronze |
+| Tecnología | Responsabilidad |
 |---|---|
-| `groups.ndjson` | `CWL_GROUPS_RAW` |
-| `wars.ndjson` | `CWL_WARS_RAW` |
-| `guerras_normales.ndjson` | `NORMAL_WARS_RAW` |
-| `normal_war_coverage.ndjson` | `NORMAL_WAR_COVERAGE_RAW` |
+| Python | Extracción, validación e ingesta |
+| RoyaleAPI | Proxy de acceso a Clash of Clans |
+| JSON / NDJSON | Formatos de intercambio |
+| GitHub Actions | Orquestación e integración continua |
+| Databricks | Plataforma de datos |
+| Unity Catalog | Organización y gobierno |
+| Delta Lake | Persistencia de tablas |
+| PySpark | Ingesta Bronze |
+| dbt | Transformación, documentación y testing |
+| SQL | Modelado y control operacional |
+| unittest | Validación automatizada de Python |
+| Streamlit | Aplicación analítica prevista |
+
+## 4. Estructura del repositorio
+
+```text
+COC_ingesta/
+├── .github/
+│   └── workflows/
+│       ├── pipeline.yml
+│       ├── warlog.yml
+│       ├── currentwar.yml
+│       ├── cwl.yml
+│       ├── maintenance.yml
+│       └── ci.yml
+├── scripts/
+│   ├── common/
+│   ├── extraction/
+│   ├── export/
+│   ├── batches/
+│   ├── tracking/
+│   ├── orchestration/
+│   ├── maintenance/
+│   └── legacy/
+├── tests/
+├── docs/
+├── data/                 # Directorio temporal excluido de Git
+├── requirements.txt
+├── .gitignore
+└── README.md
+```
+
+### Responsabilidades de los módulos
+
+| Módulo | Responsabilidad |
+|---|---|
+| common | Configuración, API, almacenamiento y utilidades |
+| extraction | Recolección de datos originales |
+| export | Deduplicación y preparación de NDJSON |
+| batches | Validación, publicación y transferencia |
+| tracking | Seguimiento dinámico de clanes |
+| orchestration | Ejecución y recuperación del pipeline |
+| maintenance | Retención, auditoría y archivado |
+| legacy | Reproducción de procedimientos históricos |
+
+## 5. Fuentes de datos
+
+| Flujo | Información |
+|---|---|
+| CWL | Grupos, divisiones, guerras, rondas y ataques |
+| Warlog | Historial de resultados de guerras normales |
+| Currentwar | Estado, alineaciones y ataques de guerras actuales |
+
+Warlog proporciona resultados colectivos, pero no contiene
+todos los detalles individuales de los ataques.
+
+Currentwar complementa esta información mediante consultas
+periódicas de las guerras actuales o recientemente finalizadas.
+
+Las guerras detalladas se incorporan al modelo analítico
+cuando alcanzan el estado warEnded.
+
+## 6. Almacenamiento y arquitectura Medallion
+
+```text
+dev_coc
+├── landing
+│   ├── raw_files
+│   ├── captures
+│   ├── run_contexts
+│   └── historical_archive
+├── bronze
+├── staging
+├── silver
+├── gold
+└── control
+```
+
+### Landing
+
+Conserva los lotes NDJSON, sus manifiestos y los archivos
+necesarios para recuperar las ejecuciones.
+
+Los lotes cerrados se almacenan en:
+
+```text
+/Volumes/dev_coc/landing/raw_files/YYYY-MM/lote_NNN/
+```
+
+Los manifiestos incluyen los hashes SHA-256 y el número de
+registros esperado de cada fichero.
+
+### Bronze
+
+| Fichero | Tabla |
+|---|---|
+| groups.ndjson | cwl_groups_raw |
+| wars.ndjson | cwl_wars_raw |
+| guerras_normales.ndjson | normal_wars_raw |
+| normal_war_coverage.ndjson | normal_war_coverage_raw |
+| normal_war_details.ndjson | normal_war_details_raw |
+
+La tabla bronze.coc_load_files registra las cargas,
+sus hashes, recuentos y estados.
+
+### Staging, Silver y Gold
+
+- Staging: tipado, normalización y deduplicación.
+- Silver: entidades y relaciones de negocio.
+- Gold: dimensiones, hechos y agregados analíticos.
+
+Las transformaciones se mantienen en COC_Medallion.
+
+## 7. Incrementalidad e idempotencia
+
+La exportación de guerras normales utiliza claves de negocio
+y hashes de contenido.
+
+| Registro | Identificación |
+|---|---|
+| Guerra normal | Guerra y clan consultado |
+| Guerra detallada | Identificador de guerra |
+| Cobertura | Clan y fecha de consulta |
+| Grupo CWL | Identificador del grupo |
+| Guerra CWL | War tag |
+
+La tabla control.exported_records permite consultar las
+versiones históricas sin recorrer los lotes almacenados.
+
+El índice incremental de guerras normales se actualiza
+después de verificar la carga en Bronze.
+
+CWL mantiene capturas acumulativas por temporada y genera
+exportaciones completas cuando detecta cambios relevantes.
+
+Los lotes cerrados son inmutables y se comprueba su
+integridad antes de incorporarlos al procesamiento.
+
+## 8. Seguimiento dinámico de clanes
+
+La tabla control.clan_tracking determina qué clanes deben
+consultarse y cuándo.
+
+| Estado | Descripción |
+|---|---|
+| CANDIDATE | Clan conocido sin seguimiento recurrente |
+| ACTIVE | Clan incluido en las consultas periódicas |
+| SUSPENDED | Clan cuyo seguimiento ordinario está suspendido |
+
+### Reglas iniciales
+
+| Parámetro | Valor |
+|---|---:|
+| Actividad mínima | 5 guerras |
+| Ventana de actividad | 30 días |
+| Periodo de seguimiento ordinario | 60 días |
+| Seguimiento solicitado | Al menos 30 días |
+| Seguimiento manual | Indefinido |
+
+### Intervalos de consulta
+
+| Resultado | Warlog | Currentwar |
+|---|---|---|
+| Correcto | 24 horas | 6 horas |
+| HTTP 403 / 404 | 7 días | 7 días |
+| Error temporal | 1 hora | 1 hora |
+
+Currentwar puede adelantar la próxima consulta según la
+fecha de finalización de la guerra.
+
+La programación del workflow y la frecuencia de consulta
+de cada clan constituyen mecanismos independientes.
+
+## 9. Orquestación y recuperación
+
+El punto de entrada para GitHub Actions es:
+
+```text
+scripts/orchestration/pipeline_steps.py
+```
+
+Cada ciclo dispone de un UUID persistente.
+
+| Etapa | Responsabilidad |
+|---|---|
+| Prepare | Crear o recuperar un ciclo |
+| Extract | Consultar la API y persistir las capturas |
+| Export | Generar y registrar lotes |
+| Upload | Transferir los archivos a Landing |
+| Bronze | Ejecutar la ingesta y actualizar el índice |
+| dbt | Ejecutar transformaciones y tests |
+| Finalize | Actualizar tracking y cerrar el ciclo |
+
+### Máquina de estados
+
+```mermaid
+flowchart LR
+    A[STARTED] --> B[EXTRACTED]
+    B --> C[EXPORTED]
+    C --> D[BRONZE_LOADED]
+    D --> E[DBT_BUILT]
+    E --> F[COMPLETED]
+```
+
+El estado se conserva en:
+
+- control.pipeline_runs
+- control.pipeline_batches
+
+Los contextos y snapshots remotos permiten continuar
+una ejecución desde otro runner.
+
+El pipeline utiliza reintentos HTTP acotados, tokens de
+idempotencia para los jobs y validaciones de las
+transiciones operacionales.
+
+Las etapas completadas no necesitan repetirse durante
+una recuperación ordinaria.
+
+Si no existen lotes nuevos, el pipeline omite los jobs
+de procesamiento que no sean necesarios.
+
+## 10. GitHub Actions
+
+| Workflow | Responsabilidad | Frecuencia prevista |
+|---|---|---|
+| pipeline.yml | Orquestación reutilizable | Bajo demanda |
+| warlog.yml | Históricos de guerras normales | Cada 6 horas |
+| currentwar.yml | Guerras detalladas | Cada hora |
+| cwl.yml | Capturas CWL | Cada 6 horas, días 1-15 |
+| maintenance.yml | Retención de snapshots | Semanal |
+| ci.yml | Tests de Python | Cambios de código y PR |
+
+Los workflows de ingesta comparten un grupo de
+concurrencia para serializar las escrituras.
+
+Las ejecuciones programadas pueden sufrir retrasos.
+La recuperación operacional permite continuar un ciclo
+pendiente en ejecuciones posteriores.
+
+La activación definitiva de los cron está pendiente
+de incorporar los workflows a la rama por defecto.
+
+## 11. Configuración de desarrollo
+
+### Entorno Python
+
+```bash
+python3 -m venv .venv
+
+source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+```
+
+### Variables de entorno
+
+Crear un fichero .env en la raíz del proyecto:
+
+```dotenv
+COC_API_TOKEN=YOUR_API_TOKEN
+COC_API_BASE_URL=https://cocproxy.royaleapi.dev/v1
+
+COC_DATABRICKS_CATALOG=dev_coc
+COC_DATABRICKS_WAREHOUSE_ID=YOUR_WAREHOUSE_ID
+COC_DATABRICKS_BRONZE_JOB_ID=YOUR_BRONZE_JOB_ID
+COC_DATABRICKS_DBT_JOB_ID=YOUR_DBT_JOB_ID
+
+COC_REMOTE_STORAGE=true
+COC_REMOTE_EXPORT_INDEX=true
+```
+
+La autenticación de Databricks puede configurarse mediante
+el SDK y un perfil local en ~/.databrickscfg.
+
+Las credenciales y los datos temporales están excluidos
+del control de versiones.
+
+### GitHub Secrets
+
+Las ejecuciones cloud requieren:
+
+- COC_API_TOKEN
+- DATABRICKS_HOST
+- DATABRICKS_TOKEN
+- COC_DATABRICKS_WAREHOUSE_ID
+- COC_DATABRICKS_BRONZE_JOB_ID
+- COC_DATABRICKS_DBT_JOB_ID
+
+No deben publicarse credenciales en el repositorio.
+
+## 12. Operaciones manuales
+
+### Inspeccionar clanes pendientes
+
+```bash
+python -m scripts.tracking.gestionar_tracking \
+    --endpoint warlog \
+    --count-only
+```
+
+### Activar un clan
+
+```bash
+python -m scripts.tracking.activar_clan \
+    --tag '#TAG' \
+    --execute
+```
+
+### Inspeccionar ciclos pendientes
+
+```bash
+python -m scripts.orchestration.recuperar_pipeline
+```
+
+### Preparar un ciclo remoto
+
+```bash
+python -m scripts.orchestration.pipeline_steps \
+    --step prepare \
+    --flow warlog \
+    --max-clans 5
+```
+
+El comando devuelve un JSON con el identificador del
+ciclo y su estado operacional.
+
+### Ejecutar una etapa
+
+```bash
+python -m scripts.orchestration.pipeline_steps \
+    --step extract \
+    --run-id RUN_ID
+```
+
+Las etapas deben respetar el orden de la máquina
+de estados.
+
+No se deben realizar escrituras manuales simultáneamente
+con los workflows de GitHub Actions.
+
+Las utilidades históricas de ejecución local se conservan,
+pero el modo remoto ordinario utiliza pipeline_steps.py.
+
+## 13. Mantenimiento
+
+La política de retención distingue los archivos originales
+de las copias temporales utilizadas para recuperación.
+
+| Archivo | Retención prevista |
+|---|---|
+| Lotes originales de Landing | Permanente |
+| Capturas de ciclos completados | 7 días |
+| Snapshots temporales de lotes | 7 días |
+| Contextos completados | 30 días |
+| Archivos de ciclos pendientes | Hasta su recuperación |
+| Último snapshot CWL por temporada | Conservar |
+| Semillas CWL | Permanente |
+| Archivo histórico | Permanente |
+
+### Inspeccionar candidatos a limpieza
+
+```bash
+python -m scripts.maintenance.cleanup_remote
+```
+
+### Aplicar la limpieza
+
+```bash
+python -m scripts.maintenance.cleanup_remote --execute
+```
+
+La limpieza automática requiere validar previamente
+las referencias protegidas de las temporadas CWL.
+
+Los históricos locales de la migración se encuentran en:
+
+```text
+/Volumes/dev_coc/landing/historical_archive/
+```
+
+Consultar [el inventario histórico](docs/historical_archive.md).
+
+## 14. Calidad y validaciones
+
+El proyecto incorpora:
+
+- Identificadores deterministas de guerras.
+- Deduplicación mediante hashes.
+- Validación de manifiestos.
+- Verificación de integridad local y remota.
+- Exportación incremental.
+- Control de versiones de registros.
+- Recuperación entre runners.
+- Tests de Python.
+- Tests de calidad y reconciliación mediante dbt.
+
+### Ejecutar los tests
+
+```bash
+COC_REMOTE_STORAGE=false \
+COC_REMOTE_EXPORT_INDEX=false \
+python -m unittest discover -s tests -v
+```
+
+### Validar sintaxis
+
+```bash
+python -m compileall -q scripts tests
+```
+
+## 15. Limitaciones
+
+- La población observada no representa todos los clanes.
+- La disponibilidad de las fuentes depende de la API.
+- Las guerras detalladas pueden perderse si su estado final
+  no se consulta antes del inicio de otra guerra.
+- Las plataformas gratuitas están sujetas a cuotas y
+  restricciones de disponibilidad.
+- GitHub Actions no garantiza la puntualidad de los cron.
+- CWL utiliza snapshots acumulativos y exportaciones completas.
+- La concurrencia de GitHub Actions no protege frente a
+  escritores externos.
+- Una interrupción durante la extracción, antes de persistir
+  el snapshot, puede requerir repetir consultas.
+- La capa de consumo todavía está pendiente de desarrollo.
+
+## 16. Estado del proyecto
+
+### Implementado
+
+- [x] Extracción de CWL y guerras normales.
+- [x] Captura detallada de participantes y ataques.
+- [x] Arquitectura Medallion en Databricks.
+- [x] Exportación incremental de guerras normales.
+- [x] Gestión y validación de lotes.
+- [x] Índice remoto de exportaciones.
+- [x] Seguimiento dinámico de clanes.
+- [x] Ejecución de jobs Bronze y dbt.
+- [x] Recuperación operacional.
+- [x] Persistencia remota de contextos y capturas.
+- [x] Ejecuciones desde GitHub Actions.
+- [x] Traspaso de ciclos entre runners independientes.
+- [x] Archivado de capturas históricas.
+- [x] Integración continua de Python.
+
+### Pendiente
+
+- [ ] Activación de ingestas programadas.
+- [ ] Validación acumulativa de CWL.
+- [ ] Activación definitiva de la política de retención.
+- [ ] Validación recurrente a mayor escala.
+- [ ] Exportación incremental de CWL por registro.
+- [ ] Separación de desarrollo y producción.
+- [ ] CI/CD de despliegue.
+- [ ] Capa de servicio de datos.
+- [ ] Aplicación analítica con Streamlit.

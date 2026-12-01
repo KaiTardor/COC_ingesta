@@ -1,9 +1,18 @@
+# Entorno Python
 .venv/
 __pycache__/
 *.pyc
-imgs/
-cwl/
-wars/
-clan_example/
-export/
-/infra/n8n/.env
+
+# Datos locales
+/data/
+/cwl/
+/wars/
+/war_details/
+/export/
+/clan_example/
+
+# Recursos locales
+/imgs/
+
+# Credenciales
+.env

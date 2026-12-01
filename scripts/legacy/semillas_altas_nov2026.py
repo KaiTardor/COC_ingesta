@@ -6,7 +6,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent / "cwl" / "cwl_nov2026_def"
+from scripts.common.config import CWL_ROOT
+
+ROOT = CWL_ROOT / "cwl_nov2026_def"
 SEASON = '2026-11'
 RANKING = 'https://clashspot.net/en/rankings/clan-war-leagues/champion-clans/'
 

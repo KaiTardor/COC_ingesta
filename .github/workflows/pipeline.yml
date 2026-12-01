@@ -1,0 +1,259 @@
+name: COC Reusable Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      flow:
+        required: true
+        type: string
+      max_clans:
+        required: false
+        type: number
+        default: 50
+      max_requests:
+        required: false
+        type: number
+        default: 3000
+      max_per_division:
+        required: false
+        type: number
+        default: 24
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coc-pipeline
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      PYTHONUNBUFFERED: "1"
+
+      REQUESTED_FLOW: ${{ inputs.flow }}
+      MAX_CLANS: ${{ inputs.max_clans }}
+      MAX_REQUESTS: ${{ inputs.max_requests }}
+      MAX_PER_DIVISION: ${{ inputs.max_per_division }}
+
+      COC_REMOTE_STORAGE: "true"
+      COC_REMOTE_EXPORT_INDEX: "true"
+
+      COC_API_BASE_URL: https://cocproxy.royaleapi.dev/v1
+      COC_API_TOKEN: ${{ secrets.COC_API_TOKEN }}
+
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
+      COC_DATABRICKS_RAW_CATALOG: ${{ vars.COC_DATABRICKS_RAW_CATALOG }}
+      COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
+      COC_DATABRICKS_BRONZE_JOB_ID: ${{ vars.COC_DATABRICKS_BRONZE_JOB_ID }}
+      COC_DATABRICKS_DBT_JOB_ID: ${{ vars.COC_DATABRICKS_DBT_JOB_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+
+      - name: Validate environment
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+        run: |
+          python - <<'PY'
+          import os
+
+          expected = {
+              "DEV": ("dev_coc", "dev_coc"),
+              "PRO": ("pro_coc", "raw_coc"),
+          }
+
+          actual = (
+              os.environ["COC_DATABRICKS_CATALOG"],
+              os.environ["COC_DATABRICKS_RAW_CATALOG"],
+          )
+
+          assert actual == expected[os.environ["TARGET_ENV"]]
+
+          for key in (
+              "COC_DATABRICKS_BRONZE_JOB_ID",
+              "COC_DATABRICKS_DBT_JOB_ID",
+              "COC_DATABRICKS_WAREHOUSE_ID",
+          ):
+              assert os.environ.get(key), key
+
+          print("Environment:", os.environ["TARGET_ENV"])
+          print("Catalogs:", actual)
+          PY
+
+      - name: Prepare
+        id: prepare
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step prepare \
+            --flow "$REQUESTED_FLOW" \
+            --max-clans "$MAX_CLANS" \
+            --max-requests "$MAX_REQUESTS" \
+            --max-per-division "$MAX_PER_DIVISION" \
+            > prepare.json
+
+          cat prepare.json
+
+          python - <<'PY'
+          import json
+          import os
+
+          from uuid import UUID
+
+          with open("prepare.json") as stream:
+              result = json.load(stream)
+
+          has_work = result["has_work"]
+
+          if has_work:
+              if result["flow"] != os.environ["REQUESTED_FLOW"]:
+                  print(
+                      "Se recuperará primero el ciclo pendiente de "
+                      + result["flow"]
+                  )
+
+              run_id = str(UUID(result["run_id"]))
+          else:
+              run_id = ""
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"run_id={run_id}", file=out)
+              print(
+                  f"has_work={str(has_work).lower()}",
+                  file=out,
+              )
+          PY
+
+      - name: Extract
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step extract \
+            --run-id "$RUN_ID"
+
+      - name: Export
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step export \
+            --run-id "$RUN_ID"
+
+      - name: Upload
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step upload \
+            --run-id "$RUN_ID"
+
+      - name: Bronze
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step bronze \
+            --run-id "$RUN_ID"
+
+      - name: dbt
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step dbt \
+            --run-id "$RUN_ID"
+
+      - name: Finalize
+        if: steps.prepare.outputs.has_work == 'true'
+        env:
+          RUN_ID: ${{ steps.prepare.outputs.run_id }}
+        run: |
+          python -m scripts.orchestration.pipeline_steps \
+            --step finalize \
+            --run-id "$RUN_ID" > result.json
+
+          cat result.json
+
+      - name: Execution summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          from pathlib import Path
+
+          path = Path("result.json")
+
+          with open(
+              os.environ["GITHUB_STEP_SUMMARY"],
+              "a",
+          ) as summary:
+
+              print(
+                  "## COC Pipeline - "
+                  + os.environ["COC_DATABRICKS_CATALOG"],
+                  file=summary,
+              )
+
+              if path.exists():
+                  result = json.loads(path.read_text())
+              elif Path("prepare.json").exists():
+                  result = json.loads(
+                      Path("prepare.json").read_text()
+                  )
+              else:
+                  print(
+                      "No se pudo preparar el ciclo.",
+                      file=summary,
+                  )
+                  raise SystemExit(0)
+
+              for field in (
+                  "run_id",
+                  "flow",
+                  "stage",
+                  "status",
+                  "seasons",
+                  "clans_queried",
+                  "batch_count",
+              ):
+                  print(
+                      f"- **{field}:** {result.get(field)}",
+                      file=summary,
+                  )
+
+              if not path.exists():
+                  print(
+                      "\nNo se dispone de resultado final.",
+                      file=summary,
+                  )
+          PY

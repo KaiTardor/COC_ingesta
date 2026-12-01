@@ -3,46 +3,24 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from scripts.buscar_guerras_normales import lock_root, read_json
+from scripts.common.files import (
+    lock_root,
+    read_json,
+)
+
+from scripts.common.wars import (
+    normalizar_tag,
+    fila_exportada,
+)
 
 
-def normalizar_tag(tag):
-    if not isinstance(tag, str) or not tag.startswith("#") or not tag[1:].isascii() or not tag[1:].isalnum():
-        raise ValueError(f"Tag no válido: {tag!r}")
-    return tag.upper()
 
 
-def fila_exportada(registro, clan, mes, origen):
-    payload = registro["payload"]
-    final = payload["endTime"]
-    formato = "%Y%m%dT%H%M%S.%fZ" if "." in final else "%Y%m%dT%H%M%SZ"
-    fin = datetime.strptime(final, formato).replace(tzinfo=timezone.utc)
-    if registro["month"] != mes or fin.strftime("%Y-%m") != mes:
-        raise ValueError(f"Una guerra de {clan} termina fuera de {mes}")
-    if normalizar_tag(registro["clan_tag"]) != clan or normalizar_tag(payload["clan"]["tag"]) != clan:
-        raise ValueError(f"El clan de una guerra no coincide con {clan}")
-    rival = normalizar_tag(registro["opponent_tag"])
-    if rival == clan or normalizar_tag(payload["opponent"]["tag"]) != rival:
-        raise ValueError(f"Rival incorrecto para {clan} en {final}")
-    if payload.get("attacksPerMember") != 2 or payload.get("result") not in {"win", "lose", "tie"}:
-        raise ValueError(f"Registro ajeno al filtro de guerras normales para {clan} en {final}")
 
-    fin_utc = fin.isoformat(timespec="microseconds")
-    tags = sorted((clan, rival))
-    return {
-        "season": mes,
-        "war_id": f"{fin_utc}|{tags[0]}|{tags[1]}",
-        "clan_tag": clan,
-        "opponent_tag": rival,
-        "end_time_utc": fin_utc,
-        "source_path": origen,
-        "payload": payload,
-    }
 
 
 def exportar(raiz, salida):

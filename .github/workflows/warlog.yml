@@ -1,0 +1,31 @@
+name: COC WARLOG
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
+
+  schedule:
+    - cron: '15 */6 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  run-pipeline:
+    if: github.event_name != 'schedule' || vars.COC_SCHEDULE_ENABLED == 'true'
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
+      flow: warlog
+      max_clans: 150
+      max_requests: 3000
+      max_per_division: 24
+    secrets: inherit

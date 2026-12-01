@@ -1,0 +1,68 @@
+name: COC Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
+      execute:
+        description: Delete expired snapshots
+        required: false
+        type: boolean
+        default: false
+
+  schedule:
+    - cron: '45 4 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coc-pipeline
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      PYTHONUNBUFFERED: "1"
+
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
+      COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
+
+      EXECUTE_CLEANUP: ${{ github.event_name == 'workflow_dispatch' && inputs.execute }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+
+      - name: Apply retention policy
+        run: |
+          if [ "$EXECUTE_CLEANUP" = "true" ]; then
+            python -m scripts.maintenance.cleanup_remote --execute
+          else
+            python -m scripts.maintenance.cleanup_remote
+          fi

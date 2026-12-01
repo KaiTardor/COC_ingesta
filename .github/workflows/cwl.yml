@@ -1,0 +1,31 @@
+name: COC CWL
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
+
+  schedule:
+    - cron: '55 */6 1-15 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  run-pipeline:
+    if: github.event_name != 'schedule' || vars.COC_SCHEDULE_ENABLED == 'true'
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
+      flow: cwl
+      max_clans: 0
+      max_requests: 3000
+      max_per_division: 24
+    secrets: inherit
