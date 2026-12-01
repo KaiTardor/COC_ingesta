@@ -178,6 +178,15 @@ def extract(run, context):
             count = len(context["clans"])
 
         else:
+
+            if flow == "cwl":
+
+                from scripts.common.remote_cwl import (
+                    restore_baseline,
+                )
+
+                restore_baseline(context)
+
             count = module.extract_cycle(context)
 
             persist_capture(context)
@@ -189,11 +198,14 @@ def extract(run, context):
         module.reconcile_seasons(context)
 
     if flow == "cwl":
+
         advance_run(
             run["run_id"],
             "EXTRACTED",
         )
+
     else:
+
         advance_run(
             run["run_id"],
             "EXTRACTED",
@@ -311,10 +323,19 @@ def finalize(run, context):
     flow = run["pipeline"]
 
     if flow in {"warlog", "currentwar"}:
+
         FLOWS[flow].update_tracking(context)
 
     if get_batches(run_id):
         sync_tracking()
+
+    if remote_enabled() and flow == "cwl":
+
+        from scripts.common.remote_cwl import (
+            confirm_season,
+        )
+
+        confirm_season(context)
 
     advance_run(
         run_id,
@@ -371,11 +392,6 @@ def process_step(args):
     try:
 
         if remote_enabled():
-
-            if run["pipeline"] == "cwl":
-                raise RuntimeError(
-                    "Persistencia remota CWL pendiente"
-                )
 
             if action in {"upload", "bronze"}:
                 restore_batches(
@@ -490,11 +506,6 @@ def main():
         parser.error(
             "El almacenamiento y el índice remoto "
             "deben habilitarse conjuntamente"
-        )
-
-    if remote_enabled() and args.flow == "cwl":
-        parser.error(
-            "CWL remoto todavía no está habilitado"
         )
 
     if args.step == "prepare":

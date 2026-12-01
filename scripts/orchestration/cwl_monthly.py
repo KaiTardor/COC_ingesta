@@ -63,6 +63,12 @@ from scripts.orchestration.normal_wars_daily import (
 def start_cycle(month, root, previous, mode, budget, cap):
     run_id = str(uuid4())
 
+    from scripts.common.remote_storage import enabled
+
+    if enabled():
+        root = RUNS_ROOT / run_id / "captures"
+        previous = None
+
     context = create_context(
         run_id,
         "cwl",
@@ -224,6 +230,9 @@ def capture_fingerprint(root):
 
 
 def export_cycle(context):
+    from scripts.common.remote_storage import enabled
+    from scripts.common.remote_cwl import already_exported
+
     run_id = context["run_id"]
 
     root = resolve_data_path(
@@ -242,33 +251,49 @@ def export_cycle(context):
             published = published_batches(run_id)
 
             if published:
+
                 for folder in published:
                     register_batch(run_id, folder)
 
             elif fingerprint is None:
+
                 print(
                     "No hay guerras finalizadas para exportar."
                 )
 
             else:
-                previous = (
-                    read_json(fingerprint_file)
-                    if fingerprint_file.exists()
-                    else {}
-                )
 
-                if (
-                    previous.get("sha256") == fingerprint
-                    and (
-                        EXPORT_ROOT
-                        / previous["season"]
-                        / previous["batch"]
-                        / "manifest_ingesta.json"
-                    ).is_file()
-                ):
-                    print("CWL sin cambios. No se genera lote.")
+                if enabled():
+                    unchanged = already_exported(
+                        context,
+                        fingerprint,
+                    )
 
                 else:
+                    previous = (
+                        read_json(fingerprint_file)
+                        if fingerprint_file.exists()
+                        else {}
+                    )
+
+                    unchanged = (
+                        previous.get("sha256") == fingerprint
+                        and (
+                            EXPORT_ROOT
+                            / previous["season"]
+                            / previous["batch"]
+                            / "manifest_ingesta.json"
+                        ).is_file()
+                    )
+
+                if unchanged:
+
+                    print(
+                        "CWL sin cambios. No se genera lote."
+                    )
+
+                else:
+
                     folder = export(
                         root,
                         run_id=run_id,
@@ -284,6 +309,7 @@ def export_cycle(context):
             batches = get_batches(run_id)
 
             if batches and fingerprint is not None:
+
                 batch = batches[-1]
 
                 write_json_atomically(

@@ -144,10 +144,9 @@ def capture_destination(context):
     if context["pipeline"] not in {
         "warlog",
         "currentwar",
+        "cwl",
     }:
-        raise ValueError(
-            "CWL requiere persistencia acumulativa"
-        )
+        raise ValueError("Pipeline no admitido")
 
     return (
         f"{CAPTURES_ROOT}/"
