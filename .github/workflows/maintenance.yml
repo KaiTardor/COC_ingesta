@@ -1,8 +1,16 @@
-name: COC DEV Maintenance
+name: COC Maintenance
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
       execute:
         description: Delete expired snapshots
         required: false
@@ -16,11 +24,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: coc-dev-pipeline
+  group: coc-pipeline
   cancel-in-progress: false
 
 jobs:
   cleanup:
+    environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -30,10 +39,10 @@ jobs:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
 
-      COC_DATABRICKS_CATALOG: dev_coc
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
       COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
 
-      EXECUTE_CLEANUP: ${{ github.event_name == 'schedule' || inputs.execute }}
+      EXECUTE_CLEANUP: ${{ github.event_name == 'workflow_dispatch' && inputs.execute }}
 
     steps:
       - name: Checkout repository

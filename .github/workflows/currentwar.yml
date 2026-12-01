@@ -1,7 +1,16 @@
-name: COC DEV CURRENTWAR
+name: COC CURRENTWAR
 
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
 
   schedule:
     - cron: '35 * * * *'
@@ -13,6 +22,7 @@ jobs:
   run-pipeline:
     uses: ./.github/workflows/pipeline.yml
     with:
+      environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: currentwar
       max_clans: 100
       max_requests: 3000
