@@ -1,0 +1,216 @@
+name: COC Connectivity Check
+
+on:
+  push:
+    branches:
+      - feat_databricks
+    paths:
+      - '.github/workflows/connectivity.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      COC_API_TOKEN: ${{ secrets.COC_API_TOKEN }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
+      COC_DATABRICKS_BRONZE_JOB_ID: ${{ secrets.COC_DATABRICKS_BRONZE_JOB_ID }}
+      COC_DATABRICKS_DBT_JOB_ID: ${{ secrets.COC_DATABRICKS_DBT_JOB_ID }}
+
+    steps:
+      - name: Configure Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install \
+            databricks-sdk==0.171.0 \
+            requests==2.34.2
+
+      - name: Test RoyaleAPI
+        run: |
+          python - <<'PY'
+          import os
+          import requests
+          from time import monotonic
+
+          url = (
+              "https://cocproxy.royaleapi.dev/v1/"
+              "clans/%23Q8C8QRL2"
+          )
+
+          for i in range(3):
+              start = monotonic()
+
+              response = requests.get(
+                  url,
+                  headers={
+                      "Authorization": (
+                          "Bearer " + os.environ["COC_API_TOKEN"]
+                      )
+                  },
+                  timeout=30,
+              )
+
+              print(
+                  f"Request {i+1}: "
+                  f"HTTP {response.status_code} | "
+                  f"{monotonic()-start:.2f}s"
+              )
+
+              response.raise_for_status()
+
+          print("RoyaleAPI: SUCCESS")
+          PY
+
+      - name: Test Databricks authentication
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.core import Config
+          from time import monotonic
+
+          start = monotonic()
+
+          client = WorkspaceClient(
+              config=Config(http_timeout_seconds=60)
+          )
+
+          client.current_user.me()
+
+          print(
+              f"Authentication: SUCCESS | "
+              f"{monotonic()-start:.2f}s"
+          )
+          PY
+
+      - name: Test SQL Warehouse
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import os
+          from time import monotonic, sleep
+
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.core import Config
+          from databricks.sdk.service.sql import StatementState
+
+          client = WorkspaceClient(
+              config=Config(http_timeout_seconds=60)
+          )
+
+          api = client.statement_execution
+
+          for i in range(5):
+              start = monotonic()
+
+              response = api.execute_statement(
+                  warehouse_id=os.environ[
+                      "COC_DATABRICKS_WAREHOUSE_ID"
+                  ],
+                  statement="select 1",
+                  wait_timeout="0s",
+              )
+
+              statement_id = response.statement_id
+
+              while response.status.state in {
+                  StatementState.PENDING,
+                  StatementState.RUNNING,
+              }:
+                  if monotonic()-start > 180:
+                      api.cancel_execution(statement_id)
+                      raise TimeoutError("SQL timeout")
+
+                  sleep(2)
+
+                  response = api.get_statement(
+                      statement_id
+                  )
+
+              assert (
+                  response.status.state
+                  == StatementState.SUCCEEDED
+              ), response.status
+
+              rows = response.result.data_array
+
+              assert rows == [["1"]], rows
+
+              print(
+                  f"Query {i+1}: SUCCESS | "
+                  f"{monotonic()-start:.2f}s"
+              )
+          PY
+
+      - name: Test Jobs API
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import os
+          from time import monotonic
+
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.core import Config
+
+          client = WorkspaceClient(
+              config=Config(http_timeout_seconds=60)
+          )
+
+          for kind in ("BRONZE", "DBT"):
+              start = monotonic()
+
+              job_id = int(os.environ[
+                  f"COC_DATABRICKS_{kind}_JOB_ID"
+              ])
+
+              job = client.jobs.get(job_id=job_id)
+
+              print(
+                  f"{kind}: {job.settings.name} | "
+                  f"SUCCESS | "
+                  f"{monotonic()-start:.2f}s"
+              )
+          PY
+
+      - name: Test Unity Catalog Volumes
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          from itertools import islice
+          from time import monotonic
+
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.core import Config
+
+          start = monotonic()
+
+          client = WorkspaceClient(
+              config=Config(http_timeout_seconds=60)
+          )
+
+          entries = list(islice(
+              client.files.list_directory_contents(
+                  "/Volumes/dev_coc/landing/raw_files"
+              ),
+              5,
+          ))
+
+          print(
+              f"Volume access: SUCCESS | "
+              f"{monotonic()-start:.2f}s"
+          )
+
+          print(f"Entries sampled: {len(entries)}")
+          PY
