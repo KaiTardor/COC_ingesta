@@ -13,7 +13,7 @@ on:
         required: true
 
   schedule:
-    - cron: '15 */6 * * *'
+    - cron: '15 0,12 * * *'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     with:
       environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: warlog
-      max_clans: 150
+      max_clans: 250
       max_requests: 3000
       max_per_division: 24
     secrets: inherit
