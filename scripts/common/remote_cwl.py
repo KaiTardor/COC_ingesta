@@ -2,7 +2,7 @@
 
 import json
 
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
 from databricks.sdk.errors import NotFound
@@ -140,7 +140,9 @@ def restore_baseline(context):
         )
 
     previous = previous_month(
-        datetime.strptime(season, "%Y-%m")
+        datetime.strptime(
+            season, "%Y-%m"
+        ).replace(tzinfo=timezone.utc)
     )
 
     seeds = read_remote_json(
