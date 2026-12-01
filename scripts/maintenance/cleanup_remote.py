@@ -1,6 +1,7 @@
 """Limpieza controlada de snapshots remotos."""
 
 import argparse
+import json
 import re
 
 from datetime import datetime, timezone, timedelta
@@ -44,6 +45,7 @@ def completed_runs():
         select
             r.run_id,
             r.pipeline,
+            to_json(r.seasons),
             unix_micros(r.finished_at)
         from {CATALOG}.control.pipeline_runs r
         where r.stage = 'COMPLETED'
@@ -60,18 +62,25 @@ def completed_runs():
     return {
         str(UUID(run_id)): {
             "pipeline": pipeline,
+            "seasons": json.loads(seasons),
             "finished_at": datetime.fromtimestamp(
                 int(micros) / 1_000_000,
                 tz=timezone.utc,
             ),
         }
-        for run_id, pipeline, micros in rows
+        for run_id, pipeline, seasons, micros in rows
     }
 
 
 def protected_cwl_runs():
 
-    protected = set()
+    protected = {}
+
+    captures = {
+        entry.name
+        for entry in list_directory(CAPTURES_ROOT)
+        if not entry.is_directory
+    }
 
     for entry in list_directory(CONTEXTS_ROOT):
 
@@ -93,9 +102,14 @@ def protected_cwl_runs():
                     f"No se pudo leer {name}"
                 )
 
-            protected.add(
-                str(UUID(state["run_id"]))
-            )
+            run_id = str(UUID(state["run_id"]))
+
+            if f"{run_id}.zip" not in captures:
+                raise RuntimeError(
+                    f"Snapshot CWL protegido inexistente: {run_id}"
+                )
+
+            protected[match.group(1)] = run_id
 
     return protected
 
@@ -140,7 +154,7 @@ def candidates(now=None):
                 run_id = snapshot.group(1)
                 retention = SNAPSHOT_DAYS
 
-                if run_id in protected:
+                if run_id in protected.values():
                     continue
 
                 # Si no existe una referencia CWL
@@ -148,7 +162,13 @@ def candidates(now=None):
                 if (
                     run_id in runs
                     and runs[run_id]["pipeline"] == "cwl"
-                    and not protected
+                    and (
+                        not runs[run_id]["seasons"]
+                        or not all(
+                            season in protected
+                            for season in runs[run_id]["seasons"]
+                        )
+                    )
                 ):
                     continue
 

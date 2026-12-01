@@ -192,6 +192,78 @@ def restore_baseline(context):
         )
 
 
+def historical_batch_loaded(season, batch):
+
+    from scripts.common.config import CATALOG
+    from scripts.common.databricks import execute_sql
+    from scripts.common.remote_storage import RAW_ROOT
+    from scripts.orchestration.pipeline_state import (
+        literal,
+        validate_batch,
+    )
+
+    validate_season(season)
+    validate_batch(batch)
+
+    manifest = read_remote_json(
+        f"{RAW_ROOT}/{season}/{batch}/manifest_ingesta.json"
+    )
+
+    if manifest is None:
+        return False
+
+    if (
+        manifest["season"] != season
+        or manifest["batch"] != batch
+        or manifest["kind"] != "cwl"
+    ):
+        return False
+
+    files = manifest["files"]
+
+    if set(files) != {"groups.ndjson", "wars.ndjson"}:
+        return False
+
+    rows = execute_sql(f"""
+        select
+            file_name,
+            sha256,
+            rows_expected,
+            rows_loaded,
+            status
+        from {CATALOG}.bronze.coc_load_files
+        where season = {literal(season)}
+            and batch = {literal(batch)}
+            and kind = 'cwl'
+    """)
+
+    if len(rows) != len(files):
+        return False
+
+    verified = set()
+
+    for name, sha, expected, loaded, status in rows:
+
+        if name not in files or name in verified:
+            return False
+
+        metadata = files[name]
+
+        if (
+            status != "LOADED"
+            or sha != metadata["sha256"]
+            or expected is None
+            or loaded is None
+            or int(expected) != metadata["rows"]
+            or int(loaded) != metadata["rows"]
+        ):
+            return False
+
+        verified.add(name)
+
+    return verified == set(files)
+
+
 def already_exported(context, fingerprint):
 
     if fingerprint is None:
@@ -213,10 +285,15 @@ def already_exported(context, fingerprint):
 
     record = get_batch(season, batch)
 
-    return (
-        record is not None
-        and record["stage"] == "DBT_BUILT"
-    )
+    if record is not None:
+
+        return (
+            record["stage"] == "DBT_BUILT"
+            and record["kind"] == "cwl"
+        )
+
+    return historical_batch_loaded(season, batch)
+
 
 
 def confirm_season(context):
