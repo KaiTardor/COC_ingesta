@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   run-pipeline:
+    if: github.event_name != 'schedule' || vars.COC_SCHEDULE_ENABLED == 'true'
     uses: ./.github/workflows/pipeline.yml
     with:
       environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
