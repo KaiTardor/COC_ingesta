@@ -49,7 +49,7 @@ ENDPOINTS = {
 # Frecuencias de extracción
 WARLOG_INTERVAL = timedelta(hours=24)
 
-CURRENTWAR_INTERVAL = timedelta(hours=6)
+CURRENTWAR_INTERVAL = timedelta(hours=12)
 
 INACCESSIBLE_INTERVAL = timedelta(days=7)
 

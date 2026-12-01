@@ -258,7 +258,7 @@ consultarse y cuándo.
 
 | Resultado | Warlog | Currentwar |
 |---|---|---|
-| Correcto | 24 horas | 6 horas |
+| Correcto | 24 horas | 12 horas |
 | HTTP 403 / 404 | 7 días | 7 días |
 | Error temporal | 1 hora | 1 hora |
 
@@ -322,9 +322,9 @@ de procesamiento que no sean necesarios.
 | Workflow | Responsabilidad | Frecuencia prevista |
 |---|---|---|
 | pipeline.yml | Orquestación reutilizable | Bajo demanda |
-| warlog.yml | Históricos de guerras normales | Cada 6 horas |
-| currentwar.yml | Guerras detalladas | Cada hora |
-| cwl.yml | Capturas CWL | Cada 6 horas, días 1-15 |
+| warlog.yml | Históricos de guerras normales | Cada 12 horas |
+| currentwar.yml | Guerras detalladas | Cada 12 horas |
+| cwl.yml | Capturas CWL | Cada 12 horas, días 1-15 |
 | maintenance.yml | Retención de snapshots | Semanal |
 | ci.yml | Tests de Python | Cambios de código y PR |
 
