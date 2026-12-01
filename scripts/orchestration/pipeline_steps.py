@@ -1,4 +1,4 @@
-"""Interfaz de ejecución por etapas para n8n."""
+"""Interfaz de ejecución por etapas del pipeline."""
 
 import argparse
 import json
