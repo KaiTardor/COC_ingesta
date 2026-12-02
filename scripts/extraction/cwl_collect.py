@@ -107,8 +107,22 @@ class Client:
             if response.status_code == 404: raise NotFound(path)
             if response.status_code in (401, 403):
                 raise RuntimeError(f'API HTTP {response.status_code}; stopped, check API token/access')
-            if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                time.sleep(2 ** attempt)
+            if (
+                response.status_code in (
+                    429, 500, 502, 503, 504,
+                    520, 521, 522, 523, 524, 525,
+                )
+                and attempt < 2
+            ):
+                delay = 5 * (2 ** attempt)
+
+                print(
+                    f"API HTTP {response.status_code} on {path}. "
+                    f"Retrying in {delay}s.",
+                    flush=True,
+                )
+
+                time.sleep(delay)
                 continue
             if not response.ok: raise RuntimeError(f'API HTTP {response.status_code} on {path}')
             return response.json()
