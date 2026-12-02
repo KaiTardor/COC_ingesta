@@ -180,7 +180,8 @@ jobs:
         run: |
           python -m scripts.orchestration.pipeline_steps \
             --step bronze \
-            --run-id "$RUN_ID"
+            --run-id "$RUN_ID" \
+            --retry-failed
 
       - name: dbt
         if: steps.prepare.outputs.has_work == 'true'
@@ -189,7 +190,8 @@ jobs:
         run: |
           python -m scripts.orchestration.pipeline_steps \
             --step dbt \
-            --run-id "$RUN_ID"
+            --run-id "$RUN_ID" \
+            --retry-failed
 
       - name: Finalize
         if: steps.prepare.outputs.has_work == 'true'
