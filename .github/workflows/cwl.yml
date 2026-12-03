@@ -49,6 +49,6 @@ jobs:
       flow: cwl
       mode: ${{ github.event_name == 'schedule' && 'track' || inputs.mode }}
       max_clans: 0
-      max_requests: ${{ github.event_name == 'schedule' && 3000 || inputs.max_requests }}
-      max_per_division: ${{ github.event_name == 'schedule' && 24 || inputs.max_per_division }}
+      max_requests: ${{ fromJSON(github.event_name == 'schedule' && '3000' || github.event.inputs.max_requests) }}
+      max_per_division: ${{ fromJSON(github.event_name == 'schedule' && '24' || github.event.inputs.max_per_division) }}
     secrets: inherit
