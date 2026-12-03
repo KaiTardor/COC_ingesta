@@ -69,11 +69,23 @@ def start_cycle(month, root, previous, mode, budget, cap):
         root = RUNS_ROOT / run_id / "captures"
         previous = None
 
+    clans = []
+
+    if mode == "track":
+        from scripts.tracking.gestionar_tracking import (
+            cwl_tracked_clans,
+        )
+
+        clans = cwl_tracked_clans()
+
+        print("Semillas CWL monitorizadas:", len(clans))
+
     context = create_context(
         run_id,
         "cwl",
         [month],
         root,
+        clans=clans,
     )
 
     context["cwl_options"] = {
@@ -113,7 +125,8 @@ def extract_cycle(context):
         sys.executable,
         "-m",
         "scripts.extraction.cwl_collect",
-        options["mode"],
+        "discover" if options["mode"] == "track"
+        else options["mode"],
         "--season",
         month,
         "--root",
@@ -124,7 +137,35 @@ def extract_cycle(context):
         str(options["cap"]),
     ]
 
-    if options["mode"] == "discover":
+    if options["mode"] == "track":
+        seeds = (
+            RUNS_ROOT
+            / context["run_id"]
+            / "tracked_seeds.txt"
+        )
+
+        seeds.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        seeds.write_text(
+            "\n".join(context["clans"]),
+            encoding="utf-8",
+        )
+
+        command.extend([
+            "--seed-file", str(seeds),
+            "--search-pages", "0",
+            "--retry-unavailable",
+        ])
+
+        print(
+            "Semillas CWL del ciclo:",
+            len(context["clans"]),
+        )
+
+    elif options["mode"] == "discover":
         command.extend([
             "--search-pages", "10",
             "--min-members", "15",
@@ -411,8 +452,8 @@ def main():
 
     parser.add_argument(
         "--mode",
-        choices=["discover", "extract"],
-        default="discover",
+        choices=["track", "discover", "extract"],
+        default="track",
     )
 
     parser.add_argument(

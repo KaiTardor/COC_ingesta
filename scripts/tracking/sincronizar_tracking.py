@@ -6,9 +6,7 @@ import argparse
 import re
 from scripts.common.config import (
     CATALOG,
-    MIN_WARS,
     ACTIVITY_WINDOW_DAYS,
-    TRACKING_DAYS,
 )
 
 from scripts.common.databricks import execute_sql
@@ -168,16 +166,6 @@ def build_source():
                             current_timestamp()
                         then 'ACTIVE'
 
-                    when previous_status = 'ACTIVE'
-                        and latest_activity_at >=
-                            current_timestamp()
-                            - interval {TRACKING_DAYS} days
-                        then 'ACTIVE'
-
-                    when effective_warlog_status = 'ok'
-                        and wars_last_30d >= {MIN_WARS}
-                        then 'ACTIVE'
-
                     when previous_status in (
                         'ACTIVE',
                         'SUSPENDED'
@@ -198,13 +186,7 @@ def build_source():
                     when manual_tracking then 1
 
                     when next_status = 'ACTIVE'
-                        and previous_priority = 1
-                        and previous_tracking_until >
-                            current_timestamp()
-                        then 1
-
-                    when next_status = 'ACTIVE'
-                        then 2
+                        then coalesce(previous_priority, 2)
 
                     else 3
                 end as next_priority,
@@ -212,20 +194,7 @@ def build_source():
                 case
                     when manual_tracking then null
 
-                    when next_status <> 'ACTIVE'
-                        then previous_tracking_until
-
-                    when previous_status is null
-                        or previous_status <> 'ACTIVE'
-                        then current_timestamp()
-                            + interval {TRACKING_DAYS} days
-
-                    else greatest(
-                        previous_tracking_until,
-
-                        latest_activity_at
-                            + interval {TRACKING_DAYS} days
-                    )
+                    else previous_tracking_until
                 end as next_tracking_until
 
             from decisions

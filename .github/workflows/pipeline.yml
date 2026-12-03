@@ -9,6 +9,10 @@ on:
       flow:
         required: true
         type: string
+      mode:
+        required: false
+        type: string
+        default: track
       max_clans:
         required: false
         type: number
@@ -39,6 +43,7 @@ jobs:
       PYTHONUNBUFFERED: "1"
 
       REQUESTED_FLOW: ${{ inputs.flow }}
+      REQUESTED_MODE: ${{ inputs.mode }}
       MAX_CLANS: ${{ inputs.max_clans }}
       MAX_REQUESTS: ${{ inputs.max_requests }}
       MAX_PER_DIVISION: ${{ inputs.max_per_division }}
@@ -109,6 +114,7 @@ jobs:
           python -m scripts.orchestration.pipeline_steps \
             --step prepare \
             --flow "$REQUESTED_FLOW" \
+            --mode "$REQUESTED_MODE" \
             --max-clans "$MAX_CLANS" \
             --max-requests "$MAX_REQUESTS" \
             --max-per-division "$MAX_PER_DIVISION" \

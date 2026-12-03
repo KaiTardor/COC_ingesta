@@ -1,0 +1,103 @@
+name: COC Register Clans
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: DEV
+        required: true
+
+      clan_tags:
+        description: Clan tags separated by spaces or commas
+        type: string
+        required: true
+
+      execute:
+        description: Apply changes to Databricks
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coc-pipeline
+  cancel-in-progress: false
+
+jobs:
+  register-clans:
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      PYTHONUNBUFFERED: "1"
+
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
+      COC_DATABRICKS_RAW_CATALOG: ${{ vars.COC_DATABRICKS_RAW_CATALOG }}
+      COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
+
+      TARGET_ENV: ${{ inputs.environment }}
+      CLAN_TAGS: ${{ inputs.clan_tags }}
+      APPLY_CHANGES: ${{ inputs.execute }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+
+      - name: Validate environment
+        run: |
+          python - <<'PY'
+          import os
+
+          expected = {
+              "DEV": ("dev_coc", "dev_coc"),
+              "PRO": ("pro_coc", "raw_coc"),
+          }
+
+          actual = (
+              os.environ["COC_DATABRICKS_CATALOG"],
+              os.environ["COC_DATABRICKS_RAW_CATALOG"],
+          )
+
+          if actual != expected[os.environ["TARGET_ENV"]]:
+              raise RuntimeError("Incorrect target catalogs")
+
+          print("Environment:", os.environ["TARGET_ENV"])
+          print("Catalogs:", actual)
+          PY
+
+      - name: Register clan seeds
+        run: |
+          printf '%s\n' "$CLAN_TAGS" > /tmp/clan_seeds.txt
+
+          args=(
+            --seeds /tmp/clan_seeds.txt
+            --manual
+          )
+
+          if [[ "$APPLY_CHANGES" == "true" ]]; then
+            args+=(--execute)
+          fi
+
+          python -m scripts.tracking.activar_clan "${args[@]}"
