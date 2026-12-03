@@ -12,6 +12,18 @@ on:
         default: DEV
         required: true
 
+      max_per_division:
+        description: Maximum CWL groups per division
+        type: number
+        default: 48
+        required: true
+
+      max_requests:
+        description: Maximum API requests per execution
+        type: number
+        default: 3000
+        required: true
+
   schedule:
     - cron: '15 4,16 1-15 * *'
 
@@ -26,6 +38,6 @@ jobs:
       environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: cwl
       max_clans: 0
-      max_requests: 3000
-      max_per_division: 24
+      max_requests: ${{ github.event_name == 'schedule' && 3000 || inputs.max_requests }}
+      max_per_division: ${{ github.event_name == 'schedule' && 48 || inputs.max_per_division }}
     secrets: inherit
