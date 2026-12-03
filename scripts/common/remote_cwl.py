@@ -139,6 +139,18 @@ def restore_baseline(context):
             exist_ok=True,
         )
 
+    options = context["cwl_options"]
+
+    if options["mode"] != "discover":
+        options["previous"] = None
+
+        print(
+            "Semillas históricas omitidas:",
+            options["mode"],
+        )
+
+        return
+
     previous = previous_month(
         datetime.strptime(
             season, "%Y-%m"
@@ -148,8 +160,6 @@ def restore_baseline(context):
     seeds = read_remote_json(
         seeds_path(previous)
     )
-
-    options = context["cwl_options"]
 
     options["previous"] = None
 
