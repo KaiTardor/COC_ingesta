@@ -93,11 +93,34 @@ class Client:
         self.session.headers.update(Authorization='Bearer ' + token, Accept='application/json')
         self.budget, self.delay, self.count = budget, delay, 0
 
+        self.metrics = {
+            'group_requests': 0,
+            'war_requests': 0,
+            'profile_requests': 0,
+            'search_requests': 0,
+            'other_requests': 0,
+            'finished_wars_skipped': 0,
+            'premature_wars_skipped': 0,
+        }
+
     def get(self, path):
+        if path.startswith('/clanwarleagues/wars/'):
+            metric = 'war_requests'
+        elif path.endswith('/currentwar/leaguegroup'):
+            metric = 'group_requests'
+        elif path.startswith('/clans?'):
+            metric = 'search_requests'
+        elif path.startswith('/clans/'):
+            metric = 'profile_requests'
+        else:
+            metric = 'other_requests'
+
         for attempt in range(3):
             if self.count >= self.budget: raise BudgetExceeded()
             if self.count: time.sleep(self.delay)
             self.count += 1
+            self.metrics[metric] += 1
+
             try:
                 response = self.session.get(BASE + path, timeout=25)
             except self.request_error as exc:
@@ -260,6 +283,42 @@ def finished(root, record, tag):
     return war.get('state') == 'warEnded'
 
 
+def war_ready_for_refresh(root, record, tag, reference=None):
+    """Determina si una guerra necesita volver a consultarse."""
+
+    path = war_file(root, record, tag)
+
+    if not path.exists():
+        return True
+
+    war = read(path)
+    validate_war(war, record)
+
+    if war.get('state') == 'warEnded':
+        return False
+
+    if war.get('state') not in ('preparation', 'inWar'):
+        return True
+
+    end_time = war.get('endTime')
+
+    if not end_time:
+        return True
+
+    try:
+        end_at = datetime.strptime(
+            end_time,
+            '%Y%m%dT%H%M%S.%fZ',
+        ).replace(tzinfo=timezone.utc)
+
+    except (ValueError, TypeError):
+        return True
+
+    reference = reference or datetime.now(timezone.utc)
+
+    return reference >= end_at
+
+
 def download_wars(root, state, record, client):
     if len(record['wars']) < 28:
         try:
@@ -283,7 +342,17 @@ def download_wars(root, state, record, client):
             export_rosters(root, record, group)
             save_state(root, state)
     for tag, rnd in record['wars'].items():
-        if finished(root, record, tag): continue
+        if not war_ready_for_refresh(root, record, tag):
+            metric = (
+                'finished_wars_skipped'
+                if finished(root, record, tag)
+                else 'premature_wars_skipped'
+            )
+
+            client.metrics[metric] += 1
+
+            continue
+
         try: war = client.get('/clanwarleagues/wars/' + quote(tag, safe=''))
         except NotFound:
             record.setdefault('war_errors', {})[tag] = {'http': 404, 'at_utc': now()}
@@ -508,7 +577,9 @@ def capture_candidate(args, root, state, catalog, ranked, client, known, tag):
     state['attempts'][tag] = dict(status='accepted', group_id=gid, at_utc=now())
     known.update(tags)
     save_state(root, state)
-    download_wars(root, state, record, client)
+
+    if args.seed_file is None:
+        download_wars(root, state, record, client)
 
 
 def explicit_tags(path):
@@ -541,23 +612,103 @@ def collect(args, root, state, catalog, client):
 
     known = {tag for bucket in ('groups', 'archived') for rec in state[bucket].values()
              for tag in rec['clan_tags']}
-    selected_groups = 0
+    if seeds is not None:
+        pending = [
+            tag for tag in seeds
+            if tag not in known
+        ]
 
-    for record in state['groups'].values():
-        if tracked_tags is not None and not tracked_tags.intersection(
-            record['clan_tags']
-        ):
-            continue
+        pending.sort(
+            key=lambda tag: state['attempts']
+                .get(tag, {})
+                .get('at_utc', '')
+        )
 
-        if not args.division or record['division_slug'] in args.division or not record['division_slug']:
-            selected_groups += 1
-            download_wars(root, state, record, client)
+        print("Explicit clan seeds:", len(seeds))
+        print("Pending clan seeds:", len(pending))
+
+        # Reservar inicialmente hasta el 30% del
+        # presupuesto restante para nuevas semillas.
+        original_budget = client.budget
+        remaining = max(0, original_budget - client.count)
+
+        discovery_budget = min(
+            original_budget,
+            client.count + max(1, int(remaining * 0.30)),
+        )
+
+        client.budget = discovery_budget
+
+        try:
+            for tag in pending:
+                capture_candidate(
+                    args, root, state,
+                    catalog, ranked,
+                    client, known, tag,
+                )
+        except BudgetExceeded:
+            print("Explicit discovery budget exhausted")
+        finally:
+            client.budget = original_budget
+
+        print(
+            "Pending seeds without a known group:",
+            sum(tag not in known for tag in seeds),
+        )
+
+    selected = [
+        record
+        for record in state['groups'].values()
+        if (
+            tracked_tags is None
+            or tracked_tags.intersection(record['clan_tags'])
+        )
+        and (
+            not args.division
+            or record['division_slug'] in args.division
+            or not record['division_slug']
+        )
+    ]
+
+    if tracked_tags is not None:
+        selected.sort(
+            key=lambda record: record.get(
+                'last_served_at_utc', ''
+            ) or ''
+        )
+
+    selected_groups = len(selected)
+    served_groups = 0
+
+    try:
+        for record in selected:
+            previous_count = client.count
+
+            try:
+                download_wars(root, state, record, client)
+            finally:
+                if (
+                    tracked_tags is not None
+                    and client.count > previous_count
+                ):
+                    record['last_served_at_utc'] = now()
+                    save_state(root, state)
+
+            served_groups += 1
+
+    finally:
+        print("Groups scheduled:", selected_groups)
+        print("Group updates completed:", served_groups)
+        print(
+            "Group updates pending:",
+            selected_groups - served_groups,
+        )
 
     print("Existing groups selected:", selected_groups)
     if seeds is not None:
-        candidates = seeds
-        print("Explicit clan seeds:", len(seeds))
-    elif ranked:
+        return
+
+    if ranked:
         candidates = (tag for tag, (slug, _) in ranked.items()
                       if (not args.division or slug in args.division)
                       and counts(state, slug) < args.max_per_division)
@@ -695,6 +846,18 @@ def run(args):
         rebuild_index(root, state)
         summary(root, state, args.max_per_division, catalog, args.verbose)
         print(f'API requests this run: {client.count}')
+
+        metrics = dict(client.metrics)
+
+        metrics['war_requests_avoided'] = (
+            metrics['finished_wars_skipped']
+            + metrics['premature_wars_skipped']
+        )
+
+        print(
+            'CWL extraction metrics:',
+            json.dumps(metrics, sort_keys=True),
+        )
 
 
 def main():
