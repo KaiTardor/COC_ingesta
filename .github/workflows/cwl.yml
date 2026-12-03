@@ -12,6 +12,28 @@ on:
         default: DEV
         required: true
 
+      mode:
+        description: CWL extraction mode
+        type: choice
+        options:
+          - track
+          - discover
+          - extract
+        default: track
+        required: true
+
+      max_per_division:
+        description: Group limit for discovery mode
+        type: number
+        default: 24
+        required: true
+
+      max_requests:
+        description: Maximum API requests per execution
+        type: number
+        default: 3000
+        required: true
+
   schedule:
     - cron: '15 4,16 1-15 * *'
 
@@ -25,7 +47,8 @@ jobs:
     with:
       environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: cwl
+      mode: ${{ github.event_name == 'schedule' && 'track' || inputs.mode }}
       max_clans: 0
-      max_requests: 3000
-      max_per_division: 24
+      max_requests: ${{ fromJSON(github.event_name == 'schedule' && '3000' || github.event.inputs.max_requests) }}
+      max_per_division: ${{ fromJSON(github.event_name == 'schedule' && '24' || github.event.inputs.max_per_division) }}
     secrets: inherit

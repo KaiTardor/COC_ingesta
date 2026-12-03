@@ -381,8 +381,15 @@ def live_league(client, group, tag, season, leagues):
                 source_url=BASE + path)
 
 
-def classify_pending(root, state, catalog, ranked, client):
+def classify_pending(
+    root, state, catalog, ranked, client, tracked_tags=None
+):
     for gid, old in list(state['groups'].items()):
+        if tracked_tags is not None and not tracked_tags.intersection(
+            old['clan_tags']
+        ):
+            continue
+
         matches = [ranked[tag] for tag in old['clan_tags'] if tag in ranked]
         divisions = {slug for slug, _ in matches}
         if len(divisions) > 1 or (divisions and old['division_slug'] and old['division_slug'] not in divisions):
@@ -472,7 +479,13 @@ def capture_candidate(args, root, state, catalog, ranked, client, known, tag):
     else:
         classification = live_league(client, group, tag, state['season'], state['league_ids_by_name'])
     slug = classification.get('division_slug')
-    if slug and ((args.division and slug not in args.division) or counts(state, slug) >= args.max_per_division):
+    if slug and (
+        (args.division and slug not in args.division)
+        or (
+            args.seed_file is None
+            and counts(state, slug) >= args.max_per_division
+        )
+    ):
         state['attempts'][tag] = dict(status='outside_target', at_utc=now())
         return
     if not classification:
@@ -498,16 +511,53 @@ def capture_candidate(args, root, state, catalog, ranked, client, known, tag):
     download_wars(root, state, record, client)
 
 
+def explicit_tags(path):
+    """Carga semillas explícitas desde un fichero TXT."""
+    from scripts.common.api import normalize_tag
+
+    content = path.read_text(encoding="utf-8-sig")
+
+    return list(dict.fromkeys(
+        normalize_tag(value, strict=True)
+        for value in re.split(r"[,;\s]+", content)
+        if value
+    ))
+
+
 def collect(args, root, state, catalog, client):
     ranked = {seed['tag']: (slug, seed) for slug, division in catalog['divisions'].items()
               for seed in division['seeds']}
-    classify_pending(root, state, catalog, ranked, client)
+    seeds = (
+        explicit_tags(args.seed_file)
+        if args.seed_file is not None
+        else None
+    )
+
+    tracked_tags = set(seeds) if seeds is not None else None
+
+    classify_pending(
+        root, state, catalog, ranked, client, tracked_tags
+    )
+
     known = {tag for bucket in ('groups', 'archived') for rec in state[bucket].values()
              for tag in rec['clan_tags']}
+    selected_groups = 0
+
     for record in state['groups'].values():
+        if tracked_tags is not None and not tracked_tags.intersection(
+            record['clan_tags']
+        ):
+            continue
+
         if not args.division or record['division_slug'] in args.division or not record['division_slug']:
+            selected_groups += 1
             download_wars(root, state, record, client)
-    if ranked:
+
+    print("Existing groups selected:", selected_groups)
+    if seeds is not None:
+        candidates = seeds
+        print("Explicit clan seeds:", len(seeds))
+    elif ranked:
         candidates = (tag for tag, (slug, _) in ranked.items()
                       if (not args.division or slug in args.division)
                       and counts(state, slug) < args.max_per_division)
@@ -655,6 +705,11 @@ def main():
     common(p)
     sub = p.add_subparsers(dest='command', required=True)
     c = sub.add_parser('discover', aliases=['collect', 'load'], help='Resume capture from historical seeds, lowest to highest league')
+    c.add_argument(
+        '--seed-file',
+        type=Path,
+        help='Fichero TXT de tags explícitos; desactiva el descubrimiento aleatorio',
+    )
     c.add_argument('--previous', type=Path, help='Previous season dataset directory')
     c.add_argument('--previous-limit', type=int, default=200)
     c.add_argument('--search-pages', type=int, default=0)

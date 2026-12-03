@@ -161,8 +161,8 @@ def main():
 
     parser.add_argument(
         "--mode",
-        choices=["discover", "extract"],
-        default="discover",
+        choices=["track", "discover", "extract"],
+        default="track",
     )
 
     parser.add_argument(

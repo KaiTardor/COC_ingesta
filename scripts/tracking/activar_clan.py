@@ -1,9 +1,10 @@
 
 #!/usr/bin/env python3
-"""Activa o reactiva el seguimiento de un clan."""
+"""Activa o reactiva el seguimiento de clanes."""
 
 import argparse
 import re
+from pathlib import Path
 
 from scripts.common.config import (
     CATALOG,
@@ -15,14 +16,27 @@ from scripts.common.databricks import execute_sql
 from scripts.common.api import normalize_tag
 
 
-def build_merge(tag, manual=False):
+def build_merge(tags, manual=False):
     if not re.fullmatch(
         r"[A-Za-z_][A-Za-z0-9_]*",
         CATALOG,
     ):
         raise ValueError("Catálogo no válido")
 
-    tag = normalize_tag(tag, strict=True)
+    if isinstance(tags, str):
+        tags = [tags]
+
+    tags = sorted({
+        normalize_tag(tag, strict=True)
+        for tag in tags
+    })
+
+    if not tags:
+        raise ValueError("No hay tags de clanes")
+
+    values = ", ".join(
+        f"('{tag}')" for tag in tags
+    )
 
     source = "MANUAL" if manual else "USER"
     manual_sql = "true" if manual else "false"
@@ -33,13 +47,14 @@ def build_merge(tag, manual=False):
 
         using (
             select
-                '{tag}' as clan_tag,
+                clan_tag,
                 '{source}' as discovery_source,
                 {manual_sql} as manual_tracking,
                 current_timestamp() as requested_at,
                 current_timestamp()
                     + interval {USER_TRACKING_DAYS} days
                     as tracking_until
+            from values {values} as seeds(clan_tag)
         ) s
 
         on t.clan_tag = s.clan_tag
@@ -120,15 +135,42 @@ def build_merge(tag, manual=False):
     """
 
 
-def activate_clan(tag, manual=False, execute=False):
-    tag = normalize_tag(tag, strict=True)
+def load_tags(tags=None, seeds=None):
+    candidates = list(tags or [])
 
-    statement = build_merge(
-        tag,
-        manual,
-    )
+    for path in seeds or []:
+        content = path.read_text(encoding="utf-8-sig")
 
-    print(f"Clan: {tag}")
+        candidates.extend(
+            value
+            for value in re.split(r"[,;\s]+", content)
+            if value
+        )
+
+    normalized = sorted({
+        normalize_tag(tag, strict=True)
+        for tag in candidates
+    })
+
+    if not normalized:
+        raise ValueError("No se han proporcionado clanes")
+
+    return normalized
+
+
+def activate_clans(tags, manual=False, execute=False):
+    if isinstance(tags, str):
+        tags = [tags]
+
+    tags = load_tags(tags)
+
+    statement = build_merge(tags, manual)
+
+    print("Clanes únicos:", len(tags))
+
+    for tag in tags:
+        print(" -", tag)
+
     print("Estado: ACTIVE")
     print("Prioridad: 1")
 
@@ -150,6 +192,14 @@ def activate_clan(tag, manual=False, execute=False):
     print("Resultado MERGE:", result)
 
 
+def activate_clan(tag, manual=False, execute=False):
+    return activate_clans(
+        [tag],
+        manual=manual,
+        execute=execute,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__
@@ -157,7 +207,17 @@ def main():
 
     parser.add_argument(
         "--tag",
-        required=True,
+        action="append",
+        default=[],
+        help="Tag del clan. Puede repetirse.",
+    )
+
+    parser.add_argument(
+        "--seeds",
+        type=Path,
+        action="append",
+        default=[],
+        help="Fichero TXT con tags de clanes.",
     )
 
     parser.add_argument(
@@ -173,8 +233,10 @@ def main():
     args = parser.parse_args()
 
     try:
-        activate_clan(
-            args.tag,
+        tags = load_tags(args.tag, args.seeds)
+
+        activate_clans(
+            tags,
             manual=args.manual,
             execute=args.execute,
         )
@@ -182,7 +244,7 @@ def main():
     except Exception as error:
         parser.exit(
             1,
-            f"Error activando clan: {error}\n",
+            f"Error activando clanes: {error}\n",
         )
 
 

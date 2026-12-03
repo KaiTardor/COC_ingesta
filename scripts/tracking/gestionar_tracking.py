@@ -55,6 +55,40 @@ def pending_clans(endpoint, limit=0):
     return [row[0] for row in rows]
 
 
+def cwl_tracked_clans(limit=0):
+    """Devuelve los clanes con seguimiento efectivo para CWL."""
+
+    if limit < 0:
+        raise ValueError("Límite no válido")
+
+    if not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*",
+        CATALOG,
+    ):
+        raise ValueError("Catálogo no válido")
+
+    limit_clause = f"limit {limit}" if limit else ""
+
+    statement = f"""
+        select clan_tag
+        from {CATALOG}.control.clan_tracking
+        where tracking_status = 'ACTIVE'
+            and (
+                manual_tracking = true
+                or tracking_until > current_timestamp()
+            )
+        order by
+            priority asc,
+            last_activity_at desc nulls last,
+            clan_tag asc
+        {limit_clause}
+    """
+
+    rows = execute_sql(statement)
+
+    return [row[0] for row in rows]
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__
