@@ -1,0 +1,48 @@
+name: COC WARLOG histórico
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Entorno que contiene los clanes en seguimiento
+        type: choice
+        options:
+          - DEV
+          - PRO
+        default: PRO
+        required: true
+      month:
+        description: Primer mes cerrado (YYYY-MM)
+        type: string
+        default: "2026-09"
+        required: true
+      end_month:
+        description: Último mes cerrado, inclusive (vacío para un solo mes)
+        type: string
+        required: false
+      max_clans:
+        description: Máximo de clanes por prioridad (0 para todos)
+        type: number
+        default: 25
+        required: true
+      dry_run:
+        description: Consultar cobertura y novedades sin publicar lotes
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  run-pipeline:
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      environment: ${{ inputs.environment }}
+      flow: warlog
+      mode: historical
+      historical_month: ${{ inputs.month }}
+      historical_end_month: ${{ inputs.end_month }}
+      max_clans: ${{ inputs.max_clans }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit

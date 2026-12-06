@@ -323,6 +323,7 @@ de procesamiento que no sean necesarios.
 |---|---|---|
 | pipeline.yml | Orquestación reutilizable | Bajo demanda |
 | warlog.yml | Históricos de guerras normales | Cada 12 horas |
+| warlog_historical.yml | Recuperación de guerras normales de meses cerrados | Bajo demanda |
 | currentwar.yml | Guerras detalladas | Cada 12 horas |
 | cwl.yml | Capturas CWL | Cada 12 horas, días 1-15 |
 | maintenance.yml | Retención de snapshots | Semanal |
@@ -337,6 +338,30 @@ pendiente en ejecuciones posteriores.
 
 La activación definitiva de los cron está pendiente
 de incorporar los workflows a la rama por defecto.
+
+### Recuperar un mes histórico de guerras normales
+
+En **Actions → COC WARLOG histórico → Run workflow**, selecciona el entorno
+que contiene los clanes en seguimiento. Indica el primer mes cerrado en
+formato `YYYY-MM`. El último mes es opcional e inclusivo. Deja `dry_run`
+activado para ver qué devuelve la API y qué perspectivas serían nuevas o
+actualizables según el índice de lotes. La bitácora muestra por clan la
+fecha más antigua recuperada y las consultas fallidas. El informe cuenta
+perspectivas de clan, por lo que ambos lados de una misma guerra pueden
+aparecer por separado.
+
+Usa `max_clans=25` para la primera prueba o `0` para todos los clanes
+con seguimiento efectivo. Para publicar, repite el workflow con
+`dry_run=false`. Se reutilizan las etapas de carga y deduplicación del
+pipeline y no se modifica la planificación de las siguientes consultas.
+Si Databricks publica el snapshot de ClanReport desde un job aparte,
+ejecuta o espera ese job después de la carga.
+
+La API solo devuelve la parte del registro que conserva para cada clan.
+Si el historial no llega al inicio del mes, la cobertura queda sin
+confirmar. Este flujo recupera resultados colectivos de guerras
+normales. Los ataques, las alineaciones y la CWL histórica requieren
+capturas existentes.
 
 ## 11. Configuración de desarrollo
 
