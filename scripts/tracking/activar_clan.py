@@ -4,6 +4,7 @@
 
 import argparse
 import re
+from datetime import timezone
 from pathlib import Path
 
 from scripts.common.config import (
@@ -16,7 +17,7 @@ from scripts.common.databricks import execute_sql
 from scripts.common.api import normalize_tag
 
 
-def build_merge(tags, manual=False):
+def build_merge(tags, manual=False, *, requested_at_by_tag=None):
     if not re.fullmatch(
         r"[A-Za-z_][A-Za-z0-9_]*",
         CATALOG,
@@ -34,9 +35,37 @@ def build_merge(tags, manual=False):
     if not tags:
         raise ValueError("No hay tags de clanes")
 
-    values = ", ".join(
-        f"('{tag}')" for tag in tags
-    )
+    requested_at = "current_timestamp()"
+    columns = "clan_tag"
+    matched_condition = ""
+    last_seen_at = "s.requested_at"
+    updated_at = "s.requested_at"
+
+    if requested_at_by_tag is None:
+        values = ", ".join(f"('{tag}')" for tag in tags)
+    else:
+        if manual or set(tags) != requested_at_by_tag.keys():
+            raise ValueError("Se requiere una fecha por tag para las solicitudes")
+
+        rows = []
+        for tag in tags:
+            timestamp = requested_at_by_tag[tag]
+            if timestamp.utcoffset() is None:
+                raise ValueError("Fecha de activación sin zona horaria")
+            utc_timestamp = timestamp.astimezone(timezone.utc).isoformat()
+            rows.append(f"('{tag}', cast('{utc_timestamp}' as timestamp))")
+
+        values = ", ".join(rows)
+        columns = "clan_tag, activation_started_at"
+        requested_at = "activation_started_at"
+        matched_condition = """
+            and not coalesce(t.manual_tracking, false)
+            and (
+                t.tracking_until is null
+                or t.tracking_until < s.tracking_until
+            )"""
+        last_seen_at = "greatest(t.last_seen_at, s.requested_at)"
+        updated_at = "greatest(t.updated_at, s.requested_at)"
 
     source = "MANUAL" if manual else "USER"
     manual_sql = "true" if manual else "false"
@@ -50,16 +79,16 @@ def build_merge(tags, manual=False):
                 clan_tag,
                 '{source}' as discovery_source,
                 {manual_sql} as manual_tracking,
-                current_timestamp() as requested_at,
-                current_timestamp()
+                {requested_at} as requested_at,
+                {requested_at}
                     + interval {USER_TRACKING_DAYS} days
                     as tracking_until
-            from values {values} as seeds(clan_tag)
+            from values {values} as seeds({columns})
         ) s
 
         on t.clan_tag = s.clan_tag
 
-        when matched then update set
+        when matched{matched_condition} then update set
 
             tracking_status = 'ACTIVE',
 
@@ -81,7 +110,7 @@ def build_merge(tags, manual=False):
             end,
 
             last_seen_at =
-                s.requested_at,
+                {last_seen_at},
 
             warlog_next_fetch_at = case
                 when t.warlog_next_fetch_at is null
@@ -98,7 +127,7 @@ def build_merge(tags, manual=False):
             end,
 
             updated_at =
-                s.requested_at
+                {updated_at}
 
         when not matched then insert (
             clan_tag,
