@@ -69,7 +69,8 @@ def main():
         print(f"\nClanes activos previstos: {len(tags)}\n", flush=True)
         print("| Clan | Archivo | Guerras propias | Ataques propios | División |", flush=True)
         print("|---|---|---:|---:|---|", flush=True)
-        for index, tag in enumerate(tags):
+        blocked = available = 0
+        for tag in tags:
             if not re.fullmatch(r"#[0289PYLQGRJCUV]+", tag):
                 raise ValueError("Tag inválido en el seguimiento")
             try:
@@ -77,16 +78,18 @@ def main():
             except HTTPError as error:
                 if error.code != 403:
                     raise
+                blocked += 1
                 print(f"| {tag} | Acceso bloqueado (HTTP 403) | — | — | — |", flush=True)
-                print(
-                    f"\n**Acceso bloqueado.** Clanes con consulta completada: "
-                    f"{index}/{len(tags)}. La cobertura de los demás queda sin comprobar.",
-                    flush=True,
-                )
-                return 0
-            status, wars, attacks, league = group_coverage(group, tag, args.season)
-            print(f"| {tag} | {status} | {wars} | {attacks} | {league} |", flush=True)
+            else:
+                status, wars, attacks, league = group_coverage(group, tag, args.season)
+                available += group is not None
+                print(f"| {tag} | {status} | {wars} | {attacks} | {league} |", flush=True)
             time.sleep(0.5)
+
+        checked = len(tags) - blocked
+        print(f"\nClanes con consulta completada: {checked}/{len(tags)}.", flush=True)
+        print(f"Con grupo: {available}. Sin grupo: {checked - available}.", flush=True)
+        print(f"Cobertura sin verificar por acceso bloqueado: {blocked}.", flush=True)
     except (RuntimeError, ValueError, URLError, TimeoutError) as error:
         print(f"\nConsulta detenida: {error}", file=sys.stderr)
         return 1
