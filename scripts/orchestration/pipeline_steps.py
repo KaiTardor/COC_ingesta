@@ -45,9 +45,8 @@ from scripts.orchestration.pipeline_jobs import (
     execute_dbt,
 )
 
-from scripts.orchestration.normal_wars_daily import (
-    sync_tracking,
-)
+from scripts.orchestration.normal_wars_daily import sync_tracking
+from scripts.orchestration.warlog_historical import prepare_historical
 
 
 from scripts.common.remote_snapshots import (
@@ -109,6 +108,9 @@ def result(run_id, action, skipped=False):
 
 
 def prepare(args):
+    if args.mode == "historical":
+        return prepare_historical(args, result)
+
     runs = pending_runs()
 
     if len(runs) > 1:
@@ -326,7 +328,7 @@ def finalize(run, context):
 
         FLOWS[flow].update_tracking(context)
 
-    if get_batches(run_id):
+    if not context.get("historical") and get_batches(run_id):
         sync_tracking()
 
     if remote_enabled() and flow == "cwl":
@@ -473,12 +475,15 @@ def main():
     )
 
     parser.add_argument("--month")
+    parser.add_argument("--historical-month")
+    parser.add_argument("--historical-end-month")
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--previous", type=Path)
 
     parser.add_argument(
         "--mode",
-        choices=["track", "discover", "extract"],
+        choices=["track", "discover", "extract", "historical"],
         default="track",
     )
 
@@ -511,6 +516,11 @@ def main():
     if args.step == "prepare":
         if not args.flow:
             parser.error("prepare requiere --flow")
+        if args.mode == "historical":
+            if args.flow != "warlog" or not args.historical_month:
+                parser.error("El histórico requiere --flow warlog y --historical-month")
+        elif args.historical_month or args.historical_end_month or args.dry_run:
+            parser.error("La consulta histórica requiere --mode historical")
 
     elif not args.run_id:
         parser.error("La etapa requiere --run-id")

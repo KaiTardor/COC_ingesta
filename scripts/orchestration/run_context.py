@@ -90,6 +90,8 @@ def create_context(
     seasons,
     capture_root,
     clans=None,
+    *,
+    historical=False,
 ):
     if pipeline not in PIPELINES:
         raise ValueError("Pipeline no válido")
@@ -120,6 +122,9 @@ def create_context(
         "reserved_batches": [],
         "created_at": utc_now().isoformat(),
     }
+
+    if historical:
+        context["historical"] = True
 
     path.parent.mkdir(
         parents=True,

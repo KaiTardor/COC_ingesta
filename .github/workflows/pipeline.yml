@@ -13,6 +13,16 @@ on:
         required: false
         type: string
         default: track
+      historical_month:
+        required: false
+        type: string
+      historical_end_month:
+        required: false
+        type: string
+      dry_run:
+        required: false
+        type: boolean
+        default: false
       max_clans:
         required: false
         type: number
@@ -44,6 +54,9 @@ jobs:
 
       REQUESTED_FLOW: ${{ inputs.flow }}
       REQUESTED_MODE: ${{ inputs.mode }}
+      HISTORICAL_MONTH: ${{ inputs.historical_month }}
+      HISTORICAL_END_MONTH: ${{ inputs.historical_end_month }}
+      DRY_RUN: ${{ inputs.dry_run }}
       MAX_CLANS: ${{ inputs.max_clans }}
       MAX_REQUESTS: ${{ inputs.max_requests }}
       MAX_PER_DIVISION: ${{ inputs.max_per_division }}
@@ -111,13 +124,24 @@ jobs:
       - name: Prepare
         id: prepare
         run: |
+          historical_args=()
+          if [[ "$REQUESTED_MODE" == "historical" ]]; then
+            historical_args+=(--historical-month "$HISTORICAL_MONTH")
+            if [[ -n "$HISTORICAL_END_MONTH" ]]; then
+              historical_args+=(--historical-end-month "$HISTORICAL_END_MONTH")
+            fi
+            if [[ "$DRY_RUN" == "true" ]]; then
+              historical_args+=(--dry-run)
+            fi
+          fi
+
           python -m scripts.orchestration.pipeline_steps \
             --step prepare \
             --flow "$REQUESTED_FLOW" \
             --mode "$REQUESTED_MODE" \
             --max-clans "$MAX_CLANS" \
             --max-requests "$MAX_REQUESTS" \
-            --max-per-division "$MAX_PER_DIVISION" \
+            --max-per-division "$MAX_PER_DIVISION" "${historical_args[@]}" \
             > prepare.json
 
           cat prepare.json
@@ -259,7 +283,17 @@ jobs:
                       file=summary,
                   )
 
-              if not path.exists():
+              for month in result.get("history", []):
+                print(
+                    f"- **{month['month']}:** {month['available']} perspectivas recuperables, "
+                    f"{month['new']} nuevas y {month['modified']} actualizables. "
+                    f"Clanes con historial hasta el inicio del mes: {month['reaches_start']}. "
+                    f"Sin alcance confirmado: {month['without_start']}. "
+                    f"Consultas fallidas: {month['failed']}.",
+                    file=summary,
+                )
+
+              if result.get("has_work") and not path.exists():
                   print(
                       "\nNo se dispone de resultado final.",
                       file=summary,

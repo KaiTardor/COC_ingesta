@@ -62,7 +62,7 @@ from scripts.orchestration.recuperar_pipeline import (
 )
 
 
-def start_cycle(months, clans):
+def start_cycle(months, clans, *, historical=False):
     run_id = str(uuid4())
 
     capture_root = (
@@ -75,6 +75,7 @@ def start_cycle(months, clans):
         months,
         capture_root,
         clans=clans,
+        historical=historical,
     )
 
     create_run(
@@ -248,6 +249,9 @@ def export_cycle(context):
 
 
 def update_tracking(context):
+    if context.get("historical"):
+        return
+
     if not context["clans"]:
         print("No hay intentos de consulta.")
         return
@@ -370,7 +374,7 @@ def process_cycle(
         if run["stage"] == "DBT_BUILT":
             update_tracking(context)
 
-            if get_batches(run_id):
+            if not context.get("historical") and get_batches(run_id):
                 sync_tracking()
 
             advance_run(
