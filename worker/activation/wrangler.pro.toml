@@ -1,0 +1,8 @@
+name = "coc-activation-pro"
+main = "index.mjs"
+compatibility_date = "2026-12-03"
+workers_dev = true
+preview_urls = false
+
+[vars]
+COC_ACTIVATION_CATALOG = "pro_coc"

@@ -16,3 +16,6 @@ __pycache__/
 
 # Credenciales
 .env
+/worker/activation/.dev.vars
+/worker/activation/.dev.vars.pro
+/worker/activation/.wrangler/
