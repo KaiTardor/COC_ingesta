@@ -3,3 +3,13 @@ main = "index.mjs"
 compatibility_date = "2026-12-03"
 workers_dev = true
 preview_urls = false
+
+[vars]
+COC_ACTIVATION_CATALOG = "dev_coc"
+PUBLIC_SITE_ORIGIN = "https://dev.clanreport.net"
+COC_RECOVERY_LOOKBACK_MONTHS = "3"
+
+[[d1_databases]]
+binding = "REQUESTS_DB"
+database_name = "clanreport-requests-dev"
+database_id = "REPLACE_WITH_DEV_D1_ID"
