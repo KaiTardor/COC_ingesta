@@ -142,6 +142,37 @@ class TestStartRecoveryRequest(unittest.TestCase):
         finalize.assert_called_once()
 
 
+class TestOrdinaryPreparePreemptsHistorical(unittest.TestCase):
+    def test_historical_started_run_is_preempted_for_ordinary_ingestion(self):
+        run = {
+            "run_id": "hist-run",
+            "pipeline": "warlog",
+            "stage": "STARTED",
+            "status": "RUNNING",
+            "deadline_at": "2099-01-01T00:00:00+00:00",
+            "run_attempts": 0,
+        }
+
+        with patch.object(pipeline_steps, "pending_runs", side_effect=[[run], []]):
+            with patch.object(pipeline_steps, "load_context",
+                              return_value={"historical": True}):
+                with patch.object(pipeline_steps, "expire_run") as expire:
+                    with patch("scripts.tracking.recovery_requests.finalize_run_request") as finalize:
+                        with patch.object(pipeline_steps, "start_tracking_flow",
+                                          return_value=None):
+                            out = pipeline_steps.prepare(
+                                type("Args", (), {
+                                    "flow": "warlog", "mode": "track",
+                                    "max_clans": 5, "historical_month": None,
+                                    "execute": True,
+                                })()
+                            )
+
+        expire.assert_called_once()
+        finalize.assert_called_once()
+        self.assertFalse(out["has_work"])
+
+
 class TestFinalizeRecovery(unittest.TestCase):
     def finalize(self, historical=True, clans=("#AAA",), stage="DBT_BUILT"):
         context = {

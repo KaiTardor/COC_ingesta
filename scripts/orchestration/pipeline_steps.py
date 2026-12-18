@@ -150,20 +150,48 @@ def prepare(args):
         deadline = run.get("deadline_at")
 
         if deadline is not None and utc_now().isoformat() >= deadline:
-            if run.get("stage") not in {"STARTED", "EXTRACTED"}:
-                raise RuntimeError(
-                    "El ciclo ha superado su fecha límite y tiene trabajo "
-                    "irreversible. Repara con: python -m "
-                    f"scripts.orchestration.recuperar_pipeline --run-id {run['run_id']} --execute. "
-                    "Si sigue fallando: --expire-run-id con --reason."
-                )
+            context = load_context(run["run_id"])
 
-            expire_run(
-                run["run_id"],
-                "DEADLINE",
-                "La fecha límite del ciclo se ha excedido",
-            )
-            runs = pending_runs()
+            if run.get("stage") not in {"STARTED", "EXTRACTED"}:
+                if run.get("pipeline") == "warlog" and context.get("historical"):
+                    print(
+                        "Recuperación histórica expirada en etapa irreversible; "
+                        "se conserva el estado para reparación manual:",
+                        run["run_id"],
+                    )
+
+                    expire_run(
+                        run["run_id"],
+                        "DEADLINE",
+                        "La fecha límite del ciclo se ha excedido",
+                    )
+
+                    try:
+                        from scripts.tracking.recovery_requests import finalize_run_request
+
+                        finalize_run_request(
+                            run["run_id"],
+                            "temporary_failure",
+                        )
+                    except Exception as error:
+                        print("Aviso: no se pudo liberar la solicitud:", error)
+
+                    runs = pending_runs()
+                else:
+                    raise RuntimeError(
+                        "El ciclo ha superado su fecha límite y tiene trabajo "
+                        "irreversible. Repara con: python -m "
+                        f"scripts.orchestration.recuperar_pipeline --run-id {run['run_id']} --execute. "
+                        "Si sigue fallando: --expire-run-id con --reason."
+                    )
+
+            else:
+                expire_run(
+                    run["run_id"],
+                    "DEADLINE",
+                    "La fecha límite del ciclo se ha excedido",
+                )
+                runs = pending_runs()
 
             if not runs:
                 pass
@@ -176,6 +204,45 @@ def prepare(args):
                     runs[0]["run_id"],
                     "prepare",
                 )
+
+    if runs:
+        run = runs[0]
+
+        # Una recuperación histórica incompleta nunca bloquea la ingesta
+        # ordinaria: si aún está en una etapa descartable, se libera el
+        # hueco y la solicitud vuelve a la cola.
+        if run.get("pipeline") == "warlog" and run.get("stage") in {"STARTED", "EXTRACTED"}:
+            context = load_context(run["run_id"])
+
+            if context.get("historical"):
+                print(
+                    "Ciclo de recuperación pendiente liberado para "
+                    "priorizar ingesta ordinaria:",
+                    run["run_id"],
+                )
+
+                expire_run(
+                    run["run_id"],
+                    "PREEMPTED",
+                    "Recuperación aplazada para priorizar ingesta ordinaria",
+                )
+
+                try:
+                    from scripts.tracking.recovery_requests import finalize_run_request
+
+                    finalize_run_request(
+                        run["run_id"],
+                        "temporary_failure",
+                    )
+                except Exception as error:
+                    print("Aviso: no se pudo liberar la solicitud:", error)
+
+                runs = pending_runs()
+
+                if len(runs) > 1:
+                    raise RuntimeError(
+                        "Existe más de un ciclo pendiente"
+                    )
 
     if runs:
         return result(

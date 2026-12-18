@@ -64,7 +64,7 @@ from scripts.orchestration.recuperar_pipeline import (
 
 
 def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2,
-                run_id=None):
+                run_id=None, deadline_hours=72):
     run_id = run_id or str(uuid4())
 
     capture_root = (
@@ -90,7 +90,7 @@ def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_ret
         from scripts.common.calendar import utc_now
 
         deadline_at = (
-            utc_now() + timedelta(hours=72)
+            utc_now() + timedelta(hours=deadline_hours)
         ).isoformat()
 
     create_run(

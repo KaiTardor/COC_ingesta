@@ -126,7 +126,7 @@ def prepare_historical(args, result):
     }
 
 
-RECOVERY_CLAIM_HOURS = 72
+RECOVERY_CLAIM_HOURS = 1
 
 
 def start_recovery_request(max_requests=3000, max_429_retries=2):
@@ -197,6 +197,7 @@ def start_recovery_request(max_requests=3000, max_429_retries=2):
                 int(row["max_429_retries"]),
             ),
             run_id=run_id,
+            deadline_hours=1,
         )
 
     except Exception:
