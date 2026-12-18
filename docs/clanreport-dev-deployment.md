@@ -154,3 +154,36 @@ habilitar una opción de pago.
    snapshot produce «No hay guerras normales publicadas para este
    periodo». La publicación de Cloudflare consume solo los Parquet
    descargados; su principal no necesita acceso a SQL o D1.
+
+## Retención de snapshots Gold
+
+`maintenance.yml` admite `policy=gold`. Su modo manual predeterminado
+es dry-run; conserva tres snapshots válidos en DEV o cinco en PRO,
+más `latest.json`, el publicado y el de la versión anterior de Cloudflare.
+El informe identifica snapshots incompletos sin borrarlos. La limpieza de
+capturas y contextos sigue siendo una política distinta.
+
+La comprobación usa el job dbt/export existente del entorno, identificado
+por `COC_DATABRICKS_DBT_JOB_ID`. En el entorno GitHub `DEV`, configura
+`COC_GOLD_CLOUDFLARE_ACCOUNT_ID` y `COC_GOLD_CLOUDFLARE_READ_TOKEN` (secreto
+con permiso de lectura de Workers para comprobar versiones y despliegues).
+Las nuevas versiones publicadas incluyen su ID Gold en la anotación del
+Worker. Para versiones anteriores, la variable
+`COC_GOLD_LEGACY_WORKER_SNAPSHOTS` es un mapa JSON de `Worker version ID`
+a `snapshot ID`, obtenido del registro de publicación verificado de ese
+entorno. Una versión desconocida bloquea la eliminación.
+
+```sh
+gh workflow run maintenance.yml --repo KaiTardor/COC_ingesta \
+  --ref feat/historical-recovery-activation \
+  -f environment=DEV -f policy=gold
+```
+
+Para una ejecución controlada con un único candidato, añade
+`-f execute=true -f expected_gold_candidate=<snapshot-id>` al mismo
+comando. El candidato debe seguir coincidiendo con el dry-run. Para usar
+el cron semanal existente, incorpora el cambio a la rama predeterminada
+y, tras la validación DEV, activa `COC_GOLD_RETENTION_WEEKLY_ENABLED=true`
+en el entorno `DEV`. Ese cron solo puede borrar Gold de DEV; el borrado
+manual de Gold en PRO tiene además su propio gate
+`COC_GOLD_RETENTION_PRO_ENABLED`.
