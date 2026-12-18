@@ -6,10 +6,3 @@ preview_urls = false
 
 [vars]
 COC_ACTIVATION_CATALOG = "pro_coc"
-PUBLIC_SITE_ORIGIN = "https://clanreport.net"
-COC_RECOVERY_LOOKBACK_MONTHS = "3"
-
-[[d1_databases]]
-binding = "REQUESTS_DB"
-database_name = "clanreport-requests-pro"
-database_id = "REPLACE_WITH_PRO_D1_ID"

@@ -68,11 +68,11 @@ ON t.clan_tag = src.clan_tag
 WHEN MATCHED THEN UPDATE SET t.updated_at = t.updated_at
 WHEN NOT MATCHED THEN INSERT (
     request_id, clan_tag, request_status, recovery_status, priority,
-    activation_started_at, months_from, max_requests, max_429_retries,
+    activation_started_at, months_from, months_to, max_requests, max_429_retries,
     attempt_count, created_at, updated_at
 ) VALUES (
     src.request_id, src.clan_tag, src.request_status, src.recovery_status,
-    src.priority, src.activation_started_at, src.months_from,
+    src.priority, src.activation_started_at, src.months_from, src.months_to,
     src.max_requests, src.max_429_retries, src.attempt_count,
     src.created_at, src.updated_at
 );
@@ -445,6 +445,7 @@ def finalize_run_request(run_id, recovery_status, last_recovered_month=None):
             claim_expires_at = null,
             updated_at = current_timestamp()
         WHERE request_id = '{request_id}'
+          AND run_id = '{run_id}'
           AND request_status = 'RUNNING'
     """)
 
