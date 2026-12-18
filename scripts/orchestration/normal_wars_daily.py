@@ -199,6 +199,8 @@ def extract_cycle(context):
                     [tag],
                     token,
                 )
+        else:
+            collect_automatic(root, months, [tag], token)
 
         if not clan_captured(root, months, tag, require_success=historical):
             if historical:
