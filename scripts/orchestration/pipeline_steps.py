@@ -47,7 +47,10 @@ from scripts.orchestration.pipeline_jobs import (
 )
 
 from scripts.orchestration.normal_wars_daily import sync_tracking
-from scripts.orchestration.warlog_historical import prepare_historical
+from scripts.orchestration.warlog_historical import (
+    prepare_historical,
+    prepare_recovery,
+)
 
 
 from scripts.common.remote_snapshots import (
@@ -129,6 +132,9 @@ def prepare(args):
     if args.mode == "historical":
         return prepare_historical(args, result)
 
+    if args.mode == "recovery":
+        return prepare_recovery(args, result)
+
     runs = pending_runs()
 
     if len(runs) > 1:
@@ -185,8 +191,6 @@ def prepare(args):
             args.flow,
             args.max_clans,
             True,
-            max_requests=args.max_requests,
-            max_429_retries=args.max_429_retries,
         )
 
     if run_id is None:
@@ -377,30 +381,6 @@ def finalize(run, context):
     run_id = run["run_id"]
     flow = run["pipeline"]
 
-    if (
-        flow == "warlog"
-        and context.get("historical")
-        and context.get("clans")
-        and context.get("capture_root")
-    ):
-        from scripts.orchestration.run_context import resolve_data_path
-        from scripts.tracking.recovery_requests import (
-            classify_captures,
-            finalize_run_request,
-        )
-
-        recovery_status, last_month = classify_captures(
-            resolve_data_path(context["capture_root"]),
-            context["seasons"],
-            context["clans"][0],
-        )
-
-        finalize_run_request(
-            run_id,
-            recovery_status,
-            last_month,
-        )
-
     if flow in {"warlog", "currentwar"}:
 
         FLOWS[flow].update_tracking(context)
@@ -420,6 +400,40 @@ def finalize(run, context):
         run_id,
         "COMPLETED",
     )
+
+    # Solo tras completar el run se da por resuelta la solicitud de
+    # recuperación; un fallo aquí no invalida los datos ya procesados
+    # (la solicitud se libera al caducar su claim).
+    if (
+        flow == "warlog"
+        and context.get("historical")
+        and context.get("clans")
+        and context.get("capture_root")
+    ):
+        try:
+            from scripts.orchestration.run_context import resolve_data_path
+            from scripts.tracking.recovery_requests import (
+                classify_captures,
+                finalize_run_request,
+            )
+
+            recovery_status, last_month = classify_captures(
+                resolve_data_path(context["capture_root"]),
+                context["seasons"],
+                context["clans"][0],
+            )
+
+            finalize_run_request(
+                run_id,
+                recovery_status,
+                last_month,
+            )
+
+        except Exception as error:
+            print(
+                "Aviso: no se pudo finalizar la solicitud de recuperación:",
+                error,
+            )
 
 
 def process_step(args):
@@ -593,8 +607,15 @@ def main():
 
     parser.add_argument(
         "--mode",
-        choices=["track", "discover", "extract", "historical"],
+        choices=["track", "discover", "extract", "historical", "recovery"],
         default="track",
+    )
+
+    parser.add_argument(
+        "--recovery-interval-hours",
+        type=int,
+        default=0,
+        help="Mínimo de horas entre recuperaciones (0 = cada ciclo)",
     )
 
     parser.add_argument(
@@ -634,6 +655,9 @@ def main():
         if args.mode == "historical":
             if args.flow != "warlog" or not args.historical_month:
                 parser.error("El histórico requiere --flow warlog y --historical-month")
+        elif args.mode == "recovery":
+            if args.flow != "warlog":
+                parser.error("La recuperación requiere --flow warlog")
         elif args.historical_month or args.historical_end_month or args.dry_run:
             parser.error("La consulta histórica requiere --mode historical")
 
@@ -645,6 +669,7 @@ def main():
         or args.max_requests < 1
         or args.max_per_division < 1
         or args.max_429_retries < 0
+        or args.recovery_interval_hours < 0
     ):
         parser.error("Límites no válidos")
 

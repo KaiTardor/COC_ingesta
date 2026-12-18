@@ -124,3 +124,140 @@ def prepare_historical(args, result):
             max_429_retries=args.max_429_retries,
         ) if tags else [],
     }
+
+
+RECOVERY_CLAIM_HOURS = 72
+
+
+def start_recovery_request(max_requests=3000, max_429_retries=2):
+    """Reclama y arranca un único run histórico acotado.
+
+    Se ejecuta después de la ingesta ordinaria (trabajo aparte del
+    workflow programado de warlog), nunca en lugar de ella.
+    """
+
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from scripts.common.calendar import utc_now
+    from scripts.tracking.recovery_requests import (
+        claim_requests,
+        finalize_run_request,
+        release_expired_requests,
+    )
+
+    release_expired_requests()
+
+    run_id = str(uuid4())
+    claim_expires_at = (
+        utc_now() + timedelta(hours=RECOVERY_CLAIM_HOURS)
+    ).isoformat()
+
+    claimed = claim_requests(
+        limit=1,
+        run_id=run_id,
+        claim_expires_at=claim_expires_at,
+    )
+
+    if not claimed:
+        return None
+
+    row = claimed[0]
+
+    try:
+        months = historical_months(
+            row["months_from"],
+            row["months_to"] or row["months_from"],
+        )
+
+        if row.get("last_recovered_month"):
+            months = [
+                month for month in months
+                if month > row["last_recovered_month"]
+            ]
+
+        if not months:
+            finalize_run_request(
+                run_id,
+                "recovered",
+                row.get("last_recovered_month"),
+            )
+            return None
+
+        print("Recuperación histórica:", row["clan_tag"])
+        print("Meses:", ", ".join(months))
+
+        return normal_wars_daily.start_cycle(
+            months,
+            [row["clan_tag"]],
+            historical=True,
+            api_budget=min(max_requests, int(row["max_requests"])),
+            max_429_retries=min(
+                max_429_retries,
+                int(row["max_429_retries"]),
+            ),
+            run_id=run_id,
+        )
+
+    except Exception:
+        finalize_run_request(run_id, "temporary_failure")
+        raise
+
+
+def prepare_recovery(args, result):
+    """Prepara el trabajo de recuperación de un ciclo programado.
+
+    La ingesta ordinaria conserva la prioridad: si hay un ciclo
+    pendiente se retoma ese ciclo y la recuperación espera en cola.
+    """
+
+    runs = pending_runs()
+
+    if len(runs) > 1:
+        raise RuntimeError(
+            "Existe más de un ciclo pendiente"
+        )
+
+    if runs:
+        return result(runs[0]["run_id"], "prepare")
+
+    from scripts.tracking.recovery_requests import (
+        reconcile_requests,
+        recovery_due,
+    )
+
+    try:
+        reconciled = reconcile_requests()
+
+        if reconciled:
+            print("Solicitudes reconciliadas:", reconciled)
+
+    except Exception as error:
+        print("Aviso: reconciliación no disponible:", error)
+
+    if not recovery_due(
+        interval_hours=getattr(args, "recovery_interval_hours", 0),
+    ):
+        return {
+            "action": "prepare",
+            "flow": "warlog",
+            "run_id": None,
+            "has_work": False,
+            "status": "NO_WORK",
+        }
+
+    run_id = start_recovery_request(
+        max_requests=args.max_requests,
+        max_429_retries=args.max_429_retries,
+    )
+
+    if run_id is None:
+        return {
+            "action": "prepare",
+            "flow": "warlog",
+            "run_id": None,
+            "has_work": False,
+            "status": "NO_WORK",
+        }
+
+    return result(run_id, "prepare")
