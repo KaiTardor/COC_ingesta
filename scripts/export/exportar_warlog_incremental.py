@@ -160,26 +160,37 @@ def read_exported_batches(export_root, month):
     return wars, coverage
 
 
-def read_captures(root, month):
+def read_captures(root, month, tags=None):
     manifest = read_json(root / "manifest.json")
 
     if manifest["month"] != month:
         raise ValueError("Temporada incorrecta")
 
-    tags = [
+    all_tags = [
         normalizar_tag(tag)
         for tag in manifest["clan_tags"]
     ]
 
-    if not tags or len(tags) != len(set(tags)):
+    if not all_tags or len(all_tags) != len(set(all_tags)):
         raise ValueError(
             "Lista de clanes vacía o duplicada"
+        )
+
+    tags = (
+        sorted(all_tags)
+        if tags is None
+        else sorted(set(tags))
+    )
+
+    if any(tag not in all_tags for tag in tags):
+        raise ValueError(
+            "Tag fuera del manifiesto"
         )
 
     wars = {}
     coverage = []
 
-    for tag in sorted(tags):
+    for tag in tags:
         path = root / "clanes" / f"{tag[1:]}.json"
 
         if not path.is_file():

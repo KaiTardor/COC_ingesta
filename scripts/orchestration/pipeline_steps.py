@@ -28,8 +28,9 @@ from scripts.orchestration.pipeline_state import (
     pending_runs,
     advance_run,
     advance_batch,
-    resume_run,
+    attempt_run,
     fail_run,
+    expire_run,
 )
 
 from scripts.orchestration.run_context import (
@@ -45,9 +46,8 @@ from scripts.orchestration.pipeline_jobs import (
     execute_dbt,
 )
 
-from scripts.orchestration.normal_wars_daily import (
-    sync_tracking,
-)
+from scripts.orchestration.normal_wars_daily import sync_tracking
+from scripts.orchestration.warlog_historical import prepare_historical
 
 
 from scripts.common.remote_snapshots import (
@@ -108,7 +108,27 @@ def result(run_id, action, skipped=False):
     }
 
 
+def run_expired(run):
+    """True solo si el ciclo venció la fecha límite y aún está en
+    STARTED/EXTRACTED, donde las capturas parciales se conservan."""
+
+    deadline = run.get("deadline_at")
+
+    if deadline is None:
+        return False
+
+    from scripts.common.calendar import utc_now
+
+    if utc_now().isoformat() < deadline:
+        return False
+
+    return run.get("stage") in {"STARTED", "EXTRACTED"}
+
+
 def prepare(args):
+    if args.mode == "historical":
+        return prepare_historical(args, result)
+
     runs = pending_runs()
 
     if len(runs) > 1:
@@ -119,8 +139,39 @@ def prepare(args):
     if runs:
         run = runs[0]
 
+        from scripts.common.calendar import utc_now
+
+        deadline = run.get("deadline_at")
+
+        if deadline is not None and utc_now().isoformat() >= deadline:
+            if run.get("stage") not in {"STARTED", "EXTRACTED"}:
+                raise RuntimeError(
+                    "El ciclo ha superado su fecha límite "
+                    "y tiene trabajo irreversible"
+                )
+
+            expire_run(
+                run["run_id"],
+                "DEADLINE",
+                "La fecha límite del ciclo se ha excedido",
+            )
+            runs = pending_runs()
+
+            if not runs:
+                pass
+            elif len(runs) > 1:
+                raise RuntimeError(
+                    "Existe más de un ciclo pendiente"
+                )
+            else:
+                return result(
+                    runs[0]["run_id"],
+                    "prepare",
+                )
+
+    if runs:
         return result(
-            run["run_id"],
+            runs[0]["run_id"],
             "prepare",
         )
 
@@ -326,7 +377,7 @@ def finalize(run, context):
 
         FLOWS[flow].update_tracking(context)
 
-    if get_batches(run_id):
+    if not context.get("historical") and get_batches(run_id):
         sync_tracking()
 
     if remote_enabled() and flow == "cwl":
@@ -386,8 +437,39 @@ def process_step(args):
 
     context = checked_context(run)
 
+    from scripts.common.calendar import utc_now
+
+    if (
+        run.get("deadline_at") is not None
+        and utc_now().isoformat() >= run["deadline_at"]
+    ):
+        if run.get("stage") not in {"STARTED", "EXTRACTED"}:
+            raise RuntimeError(
+                "El ciclo ha superado su fecha límite "
+                "y tiene trabajo irreversible"
+            )
+
+        expire_run(
+            run_id,
+            "DEADLINE",
+            "La fecha límite del ciclo se ha excedido",
+        )
+        raise RuntimeError(
+            "El ciclo ha expirado"
+        )
+
     if run["status"] == "FAILED":
-        resume_run(run_id)
+        resumed = attempt_run(run_id)
+
+        if resumed is None:
+            expire_run(
+                run_id,
+                "ATTEMPTS",
+                "El ciclo alcanzó su máximo de intentos",
+            )
+            raise RuntimeError(
+                "El ciclo alcanzó su máximo de intentos"
+            )
 
     try:
 
@@ -473,12 +555,15 @@ def main():
     )
 
     parser.add_argument("--month")
+    parser.add_argument("--historical-month")
+    parser.add_argument("--historical-end-month")
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--previous", type=Path)
 
     parser.add_argument(
         "--mode",
-        choices=["track", "discover", "extract"],
+        choices=["track", "discover", "extract", "historical"],
         default="track",
     )
 
@@ -486,6 +571,11 @@ def main():
         "--max-requests",
         type=int,
         default=3000,
+    )
+    parser.add_argument(
+        "--max-429-retries",
+        type=int,
+        default=2,
     )
 
     parser.add_argument(
@@ -511,6 +601,11 @@ def main():
     if args.step == "prepare":
         if not args.flow:
             parser.error("prepare requiere --flow")
+        if args.mode == "historical":
+            if args.flow != "warlog" or not args.historical_month:
+                parser.error("El histórico requiere --flow warlog y --historical-month")
+        elif args.historical_month or args.historical_end_month or args.dry_run:
+            parser.error("La consulta histórica requiere --mode historical")
 
     elif not args.run_id:
         parser.error("La etapa requiere --run-id")
@@ -519,6 +614,7 @@ def main():
         args.max_clans < 0
         or args.max_requests < 1
         or args.max_per_division < 1
+        or args.max_429_retries < 0
     ):
         parser.error("Límites no válidos")
 
