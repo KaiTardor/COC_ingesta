@@ -22,6 +22,8 @@ RUN_STAGES = (
     "COMPLETED",
 )
 
+MAX_RUN_ATTEMPTS = 3
+
 BATCH_STAGES = (
     "CLOSED",
     "UPLOADED",
@@ -51,6 +53,8 @@ RUN_COLUMNS = (
     "started_at",
     "finished_at",
     "updated_at",
+    "run_attempts",
+    "deadline_at",
 )
 
 BATCH_COLUMNS = (
@@ -160,7 +164,7 @@ def pending_runs():
     rows = execute_sql(f"""
         select {", ".join(RUN_COLUMNS)}
         from {RUNS}
-        where status <> 'SUCCESS'
+        where status not in ('SUCCESS', 'EXPIRED')
         order by started_at
     """)
 
@@ -172,6 +176,7 @@ def create_run(
     capture_root,
     seasons,
     run_id=None,
+    deadline_at=None,
 ):
     if pipeline not in PIPELINES:
         raise ValueError("Pipeline no válido")
@@ -209,7 +214,9 @@ def create_run(
             dbt_scope,
             dbt_attempt,
             started_at,
-            updated_at
+            updated_at,
+            run_attempts,
+            deadline_at
         )
         select
             {literal(run_id)},
@@ -221,7 +228,9 @@ def create_run(
             {literal(scope)},
             0,
             current_timestamp(),
-            current_timestamp()
+            current_timestamp(),
+            0,
+            {literal(deadline_at)}
     """))
 
     return run_id
@@ -353,6 +362,65 @@ def resume_run(run_id):
             updated_at = current_timestamp()
         where run_id = {literal(run_id)}
             and status <> 'SUCCESS'
+    """))
+
+    return get_run(run_id)
+
+
+def attempt_run(run_id):
+    """Reanuda una ejecución fallida, contando los intentos.
+
+    Devuelve el run actualizado, o None cuando se alcanzó
+    MAX_RUN_ATTEMPTS.
+    """
+
+    run = get_run(run_id)
+
+    if run["status"] != "FAILED":
+        return run
+
+    if (run.get("run_attempts") or 0) >= MAX_RUN_ATTEMPTS:
+        return None
+
+    result = execute_sql(f"""
+        update {RUNS}
+        set
+            status = 'RUNNING',
+            run_attempts = coalesce(run_attempts, 0) + 1,
+            error_stage = null,
+            error_message = null,
+            updated_at = current_timestamp()
+        where run_id = {literal(run_id)}
+            and status = 'FAILED'
+    """)
+
+    confirm_transition(
+        result,
+        lambda: get_run(run_id),
+        {"status": "RUNNING", "run_attempts": (run.get("run_attempts") or 0) + 1},
+    )
+
+    return get_run(run_id)
+
+
+def expire_run(run_id, error_stage, error_message):
+    """Marca un ciclo como terminal EXPIRED sin tocar su etapa."""
+
+    run = get_run(run_id)
+
+    if run["status"] == "EXPIRED":
+        return run
+
+    require_one(execute_sql(f"""
+        update {RUNS}
+        set
+            status = 'EXPIRED',
+            error_stage = {literal(error_stage)},
+            error_message = {literal(str(error_message)[:4000])},
+            finished_at = current_timestamp(),
+            updated_at = current_timestamp()
+        where run_id = {literal(run_id)}
+            and status not in ('SUCCESS', 'EXPIRED')
     """))
 
     return get_run(run_id)

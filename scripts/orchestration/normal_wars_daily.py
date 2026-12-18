@@ -16,7 +16,7 @@ from scripts.common.config import (
     LOCK_ROOT,
 )
 
-from scripts.common.api import get_token
+from scripts.common.api import RequestUsage, get_token, request_budget
 
 from scripts.common.files import (
     lock_root,
@@ -55,6 +55,7 @@ from scripts.orchestration.run_context import (
     relative_data_path,
     published_batches,
     pending_batches,
+    save_context,
 )
 
 from scripts.orchestration.recuperar_pipeline import (
@@ -62,7 +63,7 @@ from scripts.orchestration.recuperar_pipeline import (
 )
 
 
-def start_cycle(months, clans):
+def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2):
     run_id = str(uuid4())
 
     capture_root = (
@@ -75,13 +76,28 @@ def start_cycle(months, clans):
         months,
         capture_root,
         clans=clans,
+        historical=historical,
+        api_budget=api_budget,
+        max_429_retries=max_429_retries,
     )
+
+    deadline_at = None
+
+    if historical:
+        from datetime import timedelta
+
+        from scripts.common.calendar import utc_now
+
+        deadline_at = (
+            utc_now() + timedelta(hours=72)
+        ).isoformat()
 
     create_run(
         pipeline="warlog",
         capture_root=relative_data_path(capture_root),
         seasons=months,
         run_id=run_id,
+        deadline_at=deadline_at,
     )
 
     print(f"Ciclo creado: {run_id}")
@@ -89,7 +105,7 @@ def start_cycle(months, clans):
     return run_id
 
 
-def clan_captured(root, months, tag):
+def clan_captured(root, months, tag, *, require_success=False):
     timestamps = set()
 
     for month in months:
@@ -123,6 +139,14 @@ def clan_captured(root, months, tag):
                     "Captura incompatible con el ciclo"
                 )
 
+            if (
+                require_success
+                and coverage["status"] not in {
+                    "ok", "http_403", "http_404"
+                }
+            ):
+                return False
+
         timestamp = attempt["fetched_at_utc"]
 
         if snapshot["fetched_at_utc"] != timestamp:
@@ -140,10 +164,11 @@ def extract_cycle(context):
 
     months = context["seasons"]
     clans = context["clans"]
+    historical = bool(context.get("historical"))
 
     remaining = [
         tag for tag in clans
-        if not clan_captured(root, months, tag)
+        if not clan_captured(root, months, tag, require_success=historical)
     ]
 
     print("Clanes previstos:", len(clans))
@@ -154,22 +179,36 @@ def extract_cycle(context):
 
     token = get_token(interactive=False)
 
+    usage = None
+    if historical:
+        usage = RequestUsage.from_dict(
+            context.get("api_usage")
+        ) or RequestUsage()
+
     for index, tag in enumerate(remaining, 1):
         print(
             f"\nExtracción {index}/{len(remaining)}: {tag}"
         )
 
-        collect_automatic(
-            root,
-            months,
-            [tag],
-            token,
-        )
+        if usage is not None:
+            with request_budget(usage):
+                collect_automatic(
+                    root,
+                    months,
+                    [tag],
+                    token,
+                )
 
-        if not clan_captured(root, months, tag):
+        if not clan_captured(root, months, tag, require_success=historical):
+            if historical:
+                break
             raise RuntimeError(
                 f"Captura incompleta: {tag}"
             )
+
+        if historical:
+            context["api_usage"] = usage.as_dict()
+            save_context(context)
 
         attempt = read_json(
             root
@@ -178,7 +217,10 @@ def extract_cycle(context):
             / f"{tag[1:]}.json"
         )
 
-        if attempt["coverage"]["status"] == "http_429":
+        if (
+            not historical
+            and attempt["coverage"]["status"] == "http_429"
+        ):
             raise RuntimeError(
                 "Límite de peticiones API alcanzado"
             )
@@ -248,6 +290,9 @@ def export_cycle(context):
 
 
 def update_tracking(context):
+    if context.get("historical"):
+        return
+
     if not context["clans"]:
         print("No hay intentos de consulta.")
         return
@@ -370,7 +415,7 @@ def process_cycle(
         if run["stage"] == "DBT_BUILT":
             update_tracking(context)
 
-            if get_batches(run_id):
+            if not context.get("historical") and get_batches(run_id):
                 sync_tracking()
 
             advance_run(
