@@ -46,9 +46,12 @@ desde su rama correspondiente. Los pasos se aplican exclusivamente a DEV.
    ```
 
    La URL de Wrangler debe coincidir con la ruta pública permitida por
-   el workflow y por la auditoría de assets DEV. Autoriza la rama de
-   revisión en la política de despliegue de `cloudflare-dev` si
-   está restringida. Los secretos de publicación para Cloudflare y las
+   el workflow y por la auditoría de assets DEV. En **Settings →
+   Environments → cloudflare-dev → Deployment branches and tags**, añade
+   la rama exacta `feat/recovery-status-dev`. Mantén los revisores
+   obligatorios y las otras restricciones: GitHub rechazó el intento
+   de `validate` antes de asignar el runner porque la rama aún no estaba
+   permitida. Los secretos de publicación para Cloudflare y las
    credenciales Databricks de solo lectura de archivos siguen siendo
    los del environment existente.
 
