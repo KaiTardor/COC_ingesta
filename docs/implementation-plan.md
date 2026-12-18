@@ -25,10 +25,11 @@ Run manually in Databricks DEV (see the SQL files).
 
 New module `scripts/tracking/recovery_requests.py` (COC_ingesta):
 
-- `register_request(clan_tag, months_from, months_to=None, max_requests=3000, max_429_retries=2)`
-  — idempotent INSERT ... ON CONFLICT (clan_tag) DO NOTHING.
-- SQL builders for claim (`UPDATE ... FROM (select ... limit N)`), status
-  transitions and expiry (request_status='EXPIRED').
+- `register_request(...)` — idempotent MERGE (matched branch is a no-op
+  update; Databricks has no DO NOTHING).
+- Executed claim (`UPDATE ... WHERE request_id IN (SELECT ... LIMIT N)
+  AND request_status='QUEUED'`), release of expired claims with attempt
+  cap, and `finalize_run_request` from capture coverage.
 
 Tests: idempotent duplicate registration; claim selects at most N and marks
 RUNNING; expired requests are excluded.

@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS dev_coc.control.clan_war_recovery_requests (
 ```
 
 Sin constraints: Databricks trata PRIMARY KEY/UNIQUE como informativas;
-la unicidad de `clan_tag` se garantiza con MERGE (WHEN MATCHED THEN DO NOTHING).
+la unicidad de `clan_tag` se garantiza con MERGE (rama WHEN MATCHED sin efecto).
 
 Schema files: `infra/databricks/04_create_clan_war_recovery_requests.dev.sql`
 and `.pro.sql` in the COC_Medallion clone.
@@ -82,7 +82,7 @@ USING (
     FROM (select '#AAA' as clan_tag) s
 ) src
 ON t.clan_tag = src.clan_tag
-WHEN MATCHED THEN DO NOTHING
+WHEN MATCHED THEN UPDATE SET t.updated_at = t.updated_at
 WHEN NOT MATCHED THEN INSERT (
     request_id, clan_tag, request_status, recovery_status, priority,
     activation_started_at, months_from, max_requests, max_429_retries,
@@ -95,41 +95,77 @@ WHEN NOT MATCHED THEN INSERT (
 );
 ```
 
-Registration is idempotent because the merge matches on `clan_tag`.
+Registration is idempotent because the merge matches on `clan_tag` and the
+matched branch is a no-op update. Delta serializes concurrent MERGEs; a
+loser of a write conflict must retry (Delta raises
+`ConcurrentModificationException`). `WHEN MATCHED THEN DO NOTHING` is NOT
+supported by Databricks (validated against DEV).
 
 ## 4. Bounded claim (single serialized consumer)
 
-Claiming is done in two steps so that concurrent consumers cannot double
-claim the same request:
+Validated against DEV. The claim is one guarded UPDATE; the outer
+`request_status = 'QUEUED'` condition makes a concurrent claim a no-op
+for already-claimed rows:
 
 ```sql
-CREATE OR REPLACE TEMPORARY TABLE claimed_requests AS
-SELECT request_id
-FROM dev_coc.control.clan_war_recovery_requests
-WHERE request_status = 'QUEUED'
-ORDER BY priority, request_id
-LIMIT 5;
-
 UPDATE dev_coc.control.clan_war_recovery_requests
 SET request_status = 'RUNNING',
     recovery_status = 'in_progress',
     run_id = '<run_id>',
     claim_expires_at = '<claim_expires_at>',
+    attempt_count = coalesce(attempt_count, 0) + 1,
+    last_attempt_at = current_timestamp(),
     updated_at = current_timestamp()
-WHERE request_id IN (SELECT request_id FROM claimed_requests)
+WHERE request_id IN (
+    SELECT request_id
+    FROM dev_coc.control.clan_war_recovery_requests
+    WHERE request_status = 'QUEUED'
+      AND (not_before_at IS NULL OR not_before_at <= current_timestamp())
+    ORDER BY priority, request_id
+    LIMIT 5
+)
   AND request_status = 'QUEUED';
 ```
 
-Only rows that were still QUEUED are updated, so a concurrent claim is a
-no-op for them.
+Claimed rows are read back by `run_id`. A single serialized consumer
+(`concurrency: group: coc-pipeline`) avoids concurrent claims; the guard
+is the second line of defence.
+
+### Queue reliability fields
+
+- `run_id`: claim owner (the pipeline run processing the request).
+- `claim_expires_at`: claim expiration (72 h, the same as the run deadline).
+- `last_recovered_month`: persistent checkpoint of the last fully covered
+  month; later claims skip months at or before it.
+- `attempt_count` / `last_attempt_at` / `next_attempt_at`: retry metadata.
+- `last_error_code` / `last_error_message`: error reporting.
+
+Interrupted RUNNING requests are recovered by `release_expired_requests`
+(claim expired -> QUEUED, or EXPIRED once `attempt_count >= 3`), so an
+interrupted request is never processed twice concurrently. A DONE or
+EXPIRED clan can be reopened (`reopen_request_sql`) when circumstances
+change; already recovered months are not re-queried.
 
 ## 4b. Pipeline repairs for cycles past EXPORTED
 
 For runs that already uploaded files or started Bronze/dbt, do not
-expire them. Recovery is via the existing machinery:
-`python -m scripts.orchestration.recuperar_pipeline --run-id <run_id>`
-(partial batches/captures are resumed; `recover_batch` /
-`recover_cycle` advance them safely).
+expire them automatically. Recovery is via the existing machinery:
+
+```
+python -m scripts.orchestration.recuperar_pipeline --run-id <run_id> --execute
+```
+
+(partial batches/captures are resumed; `recover_batch` / `recover_cycle`
+advance them safely). If the same error keeps blocking ordinary workflows
+after a reviewed repair, the documented escalation is:
+
+```
+python -m scripts.orchestration.recuperar_pipeline \
+    --expire-run-id <run_id> --execute --reason "<motivo>"
+```
+
+This marks the run EXPIRED (terminal for scheduling) without deleting the
+row or its batches; the run can still be repaired later with `--run-id`.
 
 ## 5. Months to recover
 
@@ -146,4 +182,16 @@ After the bounded historical run finishes, recompute per month using
 - some ok, some not → `partial`
 - all inaccessible (http_403/http_404) → `inaccessible`
 - any budget/429/error → `temporary_failure`
-Then set `request_status = 'DONE'` (or `EXPIRED` when the attempt cap was hit).
+Then `finalize_run_request` sets `request_status`: `DONE` for
+`recovered`/`inaccessible`, `QUEUED` for `partial`/`temporary_failure`
+(remaining work returns to the queue, checkpoint preserved), and
+`EXPIRED` once `attempt_count` reaches 3.
+
+## 7. Fairness
+
+The recovery consumer runs inside the scheduled warlog workflow, at most
+once per `RECOVERY_INTERVAL_HOURS` (24 h), so ordinary ingestion keeps the
+priority and recovery cannot starve. Requests are FIFO by
+`priority, request_id`: newly activated clans join the back of the queue
+instead of starving older ones.
+
