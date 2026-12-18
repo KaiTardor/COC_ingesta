@@ -386,7 +386,7 @@ def attempt_run(run_id):
         update {RUNS}
         set
             status = 'RUNNING',
-            run_attempts = run_attempts + 1,
+            run_attempts = coalesce(run_attempts, 0) + 1,
             error_stage = null,
             error_message = null,
             updated_at = current_timestamp()

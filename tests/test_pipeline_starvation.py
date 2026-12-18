@@ -30,6 +30,22 @@ class TestAttemptRun(unittest.TestCase):
         self.assertEqual(result["status"], "RUNNING")
         self.assertEqual(result["run_attempts"], 1)
 
+    def test_attempt_run_handles_null_run_attempts(self):
+        # Las filas existentes de pipeline_runs tienen run_attempts NULL
+        # tras la extensión del schema; deben contarse desde cero.
+        null_run = {"run_id": "run", "status": "FAILED", "run_attempts": None}
+        after = {"run_id": "run", "status": "RUNNING", "run_attempts": 1}
+
+        with patch.object(state, "get_run", side_effect=[null_run, after]):
+            with patch.object(state, "execute_sql", return_value=[["1"]]) as execute:
+                with patch.object(state, "confirm_transition"):
+                    result = attempt_run("run")
+
+        execute.assert_called_once()
+        sql = execute.call_args[0][0]
+        self.assertIn("coalesce(run_attempts, 0)", sql)
+        self.assertEqual(result["run_attempts"], 1)
+
     def test_attempt_run_returns_none_at_cap(self):
         run = {"run_id": "run", "status": "FAILED", "run_attempts": MAX_RUN_ATTEMPTS}
 
