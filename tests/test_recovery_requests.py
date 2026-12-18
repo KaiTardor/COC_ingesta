@@ -177,3 +177,25 @@ class TestReopenRequest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDefaultMonthWindow(unittest.TestCase):
+    def test_window_is_bounded_and_ends_at_last_closed_month(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+
+        self.assertEqual(
+            recovery_requests.default_month_window(now, lookback=3),
+            ("2026-09", "2026-11"),
+        )
+
+    def test_register_requests_uses_default_window(self):
+        with patch("scripts.tracking.recovery_requests.register_request") as register:
+            with patch("scripts.tracking.recovery_requests.default_month_window",
+                       return_value=("2026-09", "2026-11")):
+                recovery_requests.register_requests(["#AAA"])
+
+        self.assertEqual(register.call_args.args[0], "#AAA")
+        self.assertEqual(register.call_args.args[1], "2026-09")
+        self.assertEqual(register.call_args.kwargs["months_to"], "2026-11")

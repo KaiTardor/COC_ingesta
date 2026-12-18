@@ -200,14 +200,42 @@ def expire_request(request_id, error_code=None, error_message=None):
     """
 
 
-def register_requests(tags, months_from="2026-09", max_requests=3000,
+RECOVERY_LOOKBACK_MONTHS = 3
+
+
+def default_month_window(now=None, lookback=RECOVERY_LOOKBACK_MONTHS):
+    """Ventana acotada de meses cerrados: (months_from, months_to)."""
+
+    from scripts.common.calendar import previous_month
+
+    if lookback < 1:
+        raise ValueError("Lookback no válido")
+
+    last = previous_month(now)
+    year, month = map(int, last.split("-"))
+    index = year * 12 + month - 1 - (lookback - 1)
+    first_year, first_month = divmod(index, 12)
+
+    return f"{first_year:04d}-{first_month + 1:02d}", last
+
+
+def register_requests(tags, months_from=None, months_to=None, max_requests=3000,
                       max_429_retries=2, priority=1):
-    """Registra una solicitud por tag (idempotente por clan)."""
+    """Registra una solicitud por tag (idempotente por clan).
+
+    Sin rango explícito se registra una ventana acotada de meses cerrados
+    (RECOVERY_LOOKBACK_MONTHS); nunca se lanza un backfill global.
+    """
+
+    if months_from is None:
+        months_from, default_to = default_month_window()
+        months_to = months_to or default_to
 
     for tag in dict.fromkeys(tags):
         register_request(
             tag,
             months_from,
+            months_to=months_to,
             max_requests=max_requests,
             max_429_retries=max_429_retries,
             priority=priority,
