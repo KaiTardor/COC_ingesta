@@ -157,6 +157,9 @@ def get_run(run_id):
     if isinstance(run["seasons"], str):
         run["seasons"] = json.loads(run["seasons"])
 
+    if run["run_attempts"] is not None:
+        run["run_attempts"] = int(run["run_attempts"])
+
     return run
 
 

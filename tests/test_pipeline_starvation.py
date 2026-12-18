@@ -20,6 +20,19 @@ def running_run():
 
 
 class TestAttemptRun(unittest.TestCase):
+    def test_attempt_run_reads_databricks_counters_as_integers(self):
+        def db_row(status, attempts):
+            values = {"run_id": "run", "status": status, "run_attempts": attempts, "seasons": '[]'}
+            return [[values.get(column) for column in state.RUN_COLUMNS]]
+
+        with patch.object(state, "execute_sql", side_effect=[
+            db_row("FAILED", "0"), [], db_row("RUNNING", "1"), db_row("RUNNING", "1"),
+        ]):
+            result = attempt_run("run")
+
+        self.assertEqual(result["status"], "RUNNING")
+        self.assertEqual(result["run_attempts"], 1)
+
     def test_attempt_run_increments_attempts(self):
         with patch.object(state, "get_run", side_effect=[failed_run(0), running_run()]):
             with patch.object(state, "execute_sql", return_value=[["1"]]) as execute:
