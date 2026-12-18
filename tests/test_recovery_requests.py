@@ -199,3 +199,60 @@ class TestDefaultMonthWindow(unittest.TestCase):
         self.assertEqual(register.call_args.args[0], "#AAA")
         self.assertEqual(register.call_args.args[1], "2026-09")
         self.assertEqual(register.call_args.kwargs["months_to"], "2026-11")
+
+
+class TestConfigurableWindow(unittest.TestCase):
+    def test_env_overrides_lookback(self):
+        with patch.dict("os.environ", {"COC_RECOVERY_LOOKBACK_MONTHS": "6"}):
+            self.assertEqual(recovery_requests.recovery_lookback_months(), 6)
+
+    def test_invalid_env_falls_back(self):
+        for value in ("0", "99", "abc"):
+            with self.subTest(value=value), patch.dict(
+                "os.environ", {"COC_RECOVERY_LOOKBACK_MONTHS": value}
+            ):
+                self.assertEqual(
+                    recovery_requests.recovery_lookback_months(),
+                    recovery_requests.RECOVERY_LOOKBACK_MONTHS,
+                )
+
+    def test_window_uses_env_lookback(self):
+        from datetime import datetime, timezone
+
+        with patch.dict("os.environ", {"COC_RECOVERY_LOOKBACK_MONTHS": "2"}):
+            self.assertEqual(
+                recovery_requests.default_month_window(
+                    datetime(2026, 12, 18, tzinfo=timezone.utc)
+                ),
+                ("2026-10", "2026-11"),
+            )
+
+
+class TestPublicProjection(unittest.TestCase):
+    def test_public_sql_hides_operational_details(self):
+        sql = recovery_requests.public_status_sql()
+
+        for private in ("run_id", "attempt_count", "last_error", "claim_expires_at",
+                        "max_requests"):
+            self.assertNotIn(private, sql)
+
+        for public in recovery_requests.PUBLIC_COLUMNS:
+            self.assertIn(public, sql)
+
+
+class TestReconciliation(unittest.TestCase):
+    def test_reconcile_registers_missing_requests(self):
+        with patch("scripts.common.databricks.execute_sql",
+                   return_value=[["#AAA"], ["#BBB"]]) as execute:
+            with patch("scripts.tracking.recovery_requests.register_requests") as register:
+                count = recovery_requests.reconcile_requests()
+
+        self.assertEqual(count, 2)
+        register.assert_called_once_with(["#AAA", "#BBB"])
+
+    def test_reconcile_sql_is_bounded(self):
+        sql = recovery_requests.pending_reconciliations_sql(days=7, limit=20)
+
+        self.assertIn("INTERVAL 7 DAYS", sql)
+        self.assertIn("LIMIT 20", sql)
+        self.assertIn("NOT EXISTS", sql)

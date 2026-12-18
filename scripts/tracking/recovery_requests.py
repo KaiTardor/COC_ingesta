@@ -5,10 +5,32 @@ informativas); el registro es idempotente mediante MERGE INTO con
 condición ON t.clan_tag = src.clan_tag y DO NOTHING cuando ya existe.
 """
 
+import os
+
 from scripts.common.config import CATALOG
 
 
 TABLE = f"{CATALOG}.control.clan_war_recovery_requests"
+
+# Ventana de meses cerrados que recupera una activación. Es solo la
+# ventana reciente a rellenar, no el histórico completo de ClanReport.
+RECOVERY_LOOKBACK_MONTHS = 3
+RECOVERY_LOOKBACK_LIMITS = (1, 24)
+
+
+def recovery_lookback_months():
+    raw = os.getenv(
+        "COC_RECOVERY_LOOKBACK_MONTHS",
+        str(RECOVERY_LOOKBACK_MONTHS),
+    )
+
+    try:
+        value = int(raw)
+    except ValueError:
+        return RECOVERY_LOOKBACK_MONTHS
+
+    low, high = RECOVERY_LOOKBACK_LIMITS
+    return value if low <= value <= high else RECOVERY_LOOKBACK_MONTHS
 
 
 def registration_sql(clan_tag, months_from, months_to=None, max_requests=3000,
@@ -57,9 +79,17 @@ WHEN NOT MATCHED THEN INSERT (
 """
 
 
+REGISTRATION_RETRIES = 10
+
+
 def register_request(clan_tag, months_from, months_to=None, max_requests=3000,
                      max_429_retries=2, priority=1):
-    """Registra la solicitud si aún no existe (idempotente por clan)."""
+    """Registra la solicitud si aún no existe (idempotente por clan).
+
+    Dos activaciones concurrentes del mismo clan pueden chocar en el
+    MERGE de Delta; el perdedor del conflicto reintenta y el segundo
+    intento ya no inserta nada.
+    """
 
     sql = registration_sql(
         clan_tag,
@@ -72,8 +102,18 @@ def register_request(clan_tag, months_from, months_to=None, max_requests=3000,
 
     from scripts.common.databricks import execute_sql
 
-    execute_sql(sql)
-    return True
+    from random import random
+    from time import sleep
+
+    for attempt in range(1, REGISTRATION_RETRIES + 1):
+        try:
+            execute_sql(sql)
+            return True
+        except RuntimeError as error:
+            concurrent = "CONCURRENT" in str(error).upper()
+            if not concurrent or attempt == REGISTRATION_RETRIES:
+                raise
+            sleep(0.3 * attempt + random())
 
 
 CLAIM_COLUMNS = (
@@ -200,13 +240,57 @@ def expire_request(request_id, error_code=None, error_message=None):
     """
 
 
-RECOVERY_LOOKBACK_MONTHS = 3
 
 
-def default_month_window(now=None, lookback=RECOVERY_LOOKBACK_MONTHS):
+RECONCILE_DAYS = 7
+RECONCILE_LIMIT = 20
+
+
+def pending_reconciliations_sql(days=RECONCILE_DAYS, limit=RECONCILE_LIMIT):
+    """Clanes activados recientemente sin solicitud de recuperación.
+
+    Reconcilia el caso en que la activación se confirmó pero el registro
+    de la recuperación falló (o al revés, el clan se activó sin pasar por
+    la cola).
+    """
+
+    return f"""
+    SELECT t.clan_tag
+    FROM {CATALOG}.control.clan_tracking t
+    WHERE t.tracking_status = 'ACTIVE'
+      AND coalesce(t.last_seen_at, t.updated_at)
+          >= current_timestamp() - INTERVAL {int(days)} DAYS
+      AND NOT EXISTS (
+          SELECT 1
+          FROM {TABLE} r
+          WHERE r.clan_tag = t.clan_tag
+      )
+    ORDER BY t.clan_tag
+    LIMIT {int(limit)}
+    """
+
+
+def reconcile_requests(days=RECONCILE_DAYS, limit=RECONCILE_LIMIT):
+    """Registra solicitudes que falten para activaciones recientes."""
+
+    from scripts.common.databricks import execute_sql
+
+    rows = execute_sql(pending_reconciliations_sql(days, limit))
+    tags = [row[0] for row in rows]
+
+    if tags:
+        register_requests(tags)
+
+    return len(tags)
+
+
+def default_month_window(now=None, lookback=None):
     """Ventana acotada de meses cerrados: (months_from, months_to)."""
 
     from scripts.common.calendar import previous_month
+
+    if lookback is None:
+        lookback = recovery_lookback_months()
 
     if lookback < 1:
         raise ValueError("Lookback no válido")
@@ -437,3 +521,26 @@ def classify_captures(root, months, clan_tag):
         return "partial", last_ok
 
     return "temporary_failure", last_ok
+
+
+PUBLIC_COLUMNS = (
+    "clan_tag",
+    "recovery_status",
+    "months_from",
+    "months_to",
+    "last_recovered_month",
+    "updated_at",
+)
+
+
+def public_status_sql(limit=0):
+    """Proyección pública: sin run_id, intentos ni mensajes de error."""
+
+    limit_clause = f"LIMIT {int(limit)}" if limit else ""
+
+    return f"""
+    SELECT {", ".join(PUBLIC_COLUMNS)}
+    FROM {TABLE}
+    ORDER BY clan_tag
+    {limit_clause}
+    """
