@@ -183,7 +183,7 @@ Para una ejecución controlada con un único candidato, añade
 `-f execute=true -f expected_gold_candidate=<snapshot-id>` al mismo
 comando. El candidato debe seguir coincidiendo con el dry-run. Para usar
 el cron semanal existente, incorpora el cambio a la rama predeterminada
-y, tras la validación DEV, activa `COC_GOLD_RETENTION_WEEKLY_ENABLED=true`
-en el entorno `DEV`. Ese cron solo puede borrar Gold de DEV; el borrado
+y, tras la validación DEV, autoriza esa rama en el entorno GitHub `DEV`
+y activa `COC_GOLD_RETENTION_WEEKLY_ENABLED=true`. Ese cron solo puede borrar Gold de DEV; el borrado
 manual de Gold en PRO tiene además su propio gate
 `COC_GOLD_RETENTION_PRO_ENABLED`.

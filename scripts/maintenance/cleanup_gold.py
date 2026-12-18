@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from time import sleep
@@ -237,9 +238,11 @@ class GoldRetention:
             return False
 
     def plan(self, refs):
-        identifiers = {entry.name for entry in self.inventory(self.root)
-                       if entry.is_directory and SNAPSHOT.fullmatch(entry.name or "")}
-        valid = {snapshot(identifier) for identifier in identifiers if self.valid_snapshot(identifier)}
+        identifiers = sorted(snapshot(entry.name) for entry in self.inventory(self.root)
+                             if entry.is_directory and SNAPSHOT.fullmatch(entry.name or ""))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            valid = {identifier for identifier, complete in
+                     zip(identifiers, pool.map(self.valid_snapshot, identifiers), strict=True) if complete}
         if not refs.snapshots <= valid:
             raise RuntimeError("Uno o más snapshots protegidos faltan o están incompletos")
         retained = set(sorted(valid, reverse=True)[:self.keep]) | refs.snapshots
@@ -250,7 +253,7 @@ class GoldRetention:
         return {
             "catalog": self.catalog, "latest": refs.latest, "active": refs.active,
             "rollback": refs.rollback, "retained": sorted(valid - set(eligible)),
-            "incomplete": sorted(identifiers - valid), "candidates": eligible,
+            "incomplete": sorted(set(identifiers) - valid), "candidates": eligible,
         }
 
     def run(self, execute=False, expected=None):

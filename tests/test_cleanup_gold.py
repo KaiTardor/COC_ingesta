@@ -87,6 +87,14 @@ class GoldRetentionTest(unittest.TestCase):
             self.retention.run(execute=True)
         self.client.dbfs.delete.assert_not_called()
 
+    def test_controlled_execution_rejects_unexpected_candidates(self):
+        with patch.object(self.retention, "references", return_value=self.refs), \
+                patch.object(self.retention, "inventory", self.inventory), \
+                patch.object(self.retention, "valid_snapshot", return_value=True), \
+                self.assertRaisesRegex(RuntimeError, "candidatos han cambiado"):
+            self.retention.run(execute=True, expected=[IDS[0]])
+        self.client.dbfs.delete.assert_not_called()
+
     def test_manifest_written_does_not_make_an_incomplete_export_eligible(self):
         parquet = b"a" * 40
         tables = {name: {"file": f"{name}.parquet", "size_bytes": 40, "rows": 1,
