@@ -1,3 +1,49 @@
+const recoveryLookback = (env) => {
+    const value = Number.parseInt(env.COC_RECOVERY_LOOKBACK_MONTHS ?? "3", 10);
+    return Number.isInteger(value) && value >= 1 && value <= 24 ? value : 3;
+};
+
+const registerRecovery = (catalog, lookback) => `
+    MERGE INTO ${catalog}.control.clan_war_recovery_requests AS t
+    USING (
+        SELECT
+            concat('chw-', upper(replace(:clan_tag, '#', ''))) AS request_id,
+            :clan_tag AS clan_tag,
+            'QUEUED' AS request_status,
+            'pending' AS recovery_status,
+            1 AS priority,
+            null AS not_before_at,
+            current_timestamp() AS activation_started_at,
+            date_format(add_months(current_date(), -${lookback}), 'yyyy-MM') AS months_from,
+            date_format(add_months(current_date(), -1), 'yyyy-MM') AS months_to,
+            3000 AS max_requests,
+            2 AS max_429_retries,
+            null AS warlog_from,
+            0 AS attempt_count,
+            null AS last_attempt_at,
+            null AS next_attempt_at,
+            null AS last_error_code,
+            null AS last_error_message,
+            null AS run_id,
+            null AS claim_expires_at,
+            null AS last_recovered_month,
+            current_timestamp() AS created_at,
+            current_timestamp() AS updated_at
+    ) AS s
+    ON t.clan_tag = s.clan_tag
+    WHEN MATCHED THEN UPDATE SET t.updated_at = t.updated_at
+    WHEN NOT MATCHED THEN INSERT (
+        request_id, clan_tag, request_status, recovery_status, priority,
+        activation_started_at, months_from, months_to, max_requests,
+        max_429_retries, attempt_count, created_at, updated_at
+    ) VALUES (
+        s.request_id, s.clan_tag, s.request_status, s.recovery_status,
+        s.priority, s.activation_started_at, s.months_from, s.months_to,
+        s.max_requests, s.max_429_retries, s.attempt_count,
+        s.created_at, s.updated_at
+    )
+`;
+
 const activateClan = (catalog) => `
     MERGE INTO ${catalog}.control.clan_tracking AS t
     USING (
@@ -81,23 +127,43 @@ export default {
 
             upstream = "databricks";
             const host = env.DATABRICKS_HOST.replace(/\/+$/, "");
-            const response = await fetch(`${host}/api/2.0/sql/statements/`, {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${env.DATABRICKS_TOKEN}`,
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    statement: activateClan(catalog),
-                    warehouse_id: env.COC_DATABRICKS_WAREHOUSE_ID,
-                    parameters: [{ name: "clan_tag", value: tag }],
-                    wait_timeout: "30s",
-                    on_wait_timeout: "CANCEL",
-                }),
-                signal: AbortSignal.timeout(35000),
-            });
-            if (response.ok && (await response.json()).status?.state === "SUCCEEDED") {
-                return Response.json({ status: "active", clan_tag: tag });
+            const runStatement = async (statement) => {
+                const response = await fetch(`${host}/api/2.0/sql/statements/`, {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${env.DATABRICKS_TOKEN}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        statement,
+                        warehouse_id: env.COC_DATABRICKS_WAREHOUSE_ID,
+                        parameters: [{ name: "clan_tag", value: tag }],
+                        wait_timeout: "30s",
+                        on_wait_timeout: "CANCEL",
+                    }),
+                    signal: AbortSignal.timeout(35000),
+                });
+                return response.ok && (await response.json()).status?.state === "SUCCEEDED";
+            };
+
+            if (await runStatement(activateClan(catalog))) {
+                // Registro idempotente (MERGE): reintenta si otra activación
+                // concurrente del mismo clan provoca un conflicto de escritura.
+                let registered = false;
+                for (let attempt = 0; attempt < 3 && !registered; attempt++) {
+                    try {
+                        registered = await runStatement(
+                            registerRecovery(catalog, recoveryLookback(env))
+                        );
+                    } catch {
+                        registered = false;
+                    }
+                }
+                return Response.json({
+                    status: "active",
+                    clan_tag: tag,
+                    recovery: registered ? "registered" : "pending",
+                });
             }
         } catch {
             return Response.json({ status: "retry", upstream }, { status: 503 });
