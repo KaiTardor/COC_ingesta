@@ -35,6 +35,10 @@ on:
         required: false
         type: number
         default: 24
+      max_429_retries:
+        required: false
+        type: number
+        default: 2
 
 permissions:
   contents: read
@@ -60,6 +64,7 @@ jobs:
       MAX_CLANS: ${{ inputs.max_clans }}
       MAX_REQUESTS: ${{ inputs.max_requests }}
       MAX_PER_DIVISION: ${{ inputs.max_per_division }}
+      MAX_429_RETRIES: ${{ inputs.max_429_retries }}
 
       COC_REMOTE_STORAGE: "true"
       COC_REMOTE_EXPORT_INDEX: "true"
@@ -141,6 +146,7 @@ jobs:
             --mode "$REQUESTED_MODE" \
             --max-clans "$MAX_CLANS" \
             --max-requests "$MAX_REQUESTS" \
+            --max-429-retries "$MAX_429_RETRIES" \
             --max-per-division "$MAX_PER_DIVISION" "${historical_args[@]}" \
             > prepare.json
 

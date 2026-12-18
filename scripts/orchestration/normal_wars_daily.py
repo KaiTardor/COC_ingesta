@@ -16,7 +16,7 @@ from scripts.common.config import (
     LOCK_ROOT,
 )
 
-from scripts.common.api import get_token
+from scripts.common.api import RequestUsage, get_token, request_budget
 
 from scripts.common.files import (
     lock_root,
@@ -55,6 +55,7 @@ from scripts.orchestration.run_context import (
     relative_data_path,
     published_batches,
     pending_batches,
+    save_context,
 )
 
 from scripts.orchestration.recuperar_pipeline import (
@@ -62,7 +63,7 @@ from scripts.orchestration.recuperar_pipeline import (
 )
 
 
-def start_cycle(months, clans, *, historical=False):
+def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2):
     run_id = str(uuid4())
 
     capture_root = (
@@ -76,6 +77,8 @@ def start_cycle(months, clans, *, historical=False):
         capture_root,
         clans=clans,
         historical=historical,
+        api_budget=api_budget,
+        max_429_retries=max_429_retries,
     )
 
     create_run(
@@ -90,7 +93,7 @@ def start_cycle(months, clans, *, historical=False):
     return run_id
 
 
-def clan_captured(root, months, tag):
+def clan_captured(root, months, tag, *, require_success=False):
     timestamps = set()
 
     for month in months:
@@ -124,6 +127,14 @@ def clan_captured(root, months, tag):
                     "Captura incompatible con el ciclo"
                 )
 
+            if (
+                require_success
+                and coverage["status"] not in {
+                    "ok", "http_403", "http_404"
+                }
+            ):
+                return False
+
         timestamp = attempt["fetched_at_utc"]
 
         if snapshot["fetched_at_utc"] != timestamp:
@@ -141,10 +152,11 @@ def extract_cycle(context):
 
     months = context["seasons"]
     clans = context["clans"]
+    historical = bool(context.get("historical"))
 
     remaining = [
         tag for tag in clans
-        if not clan_captured(root, months, tag)
+        if not clan_captured(root, months, tag, require_success=historical)
     ]
 
     print("Clanes previstos:", len(clans))
@@ -155,22 +167,36 @@ def extract_cycle(context):
 
     token = get_token(interactive=False)
 
+    usage = None
+    if historical:
+        usage = RequestUsage.from_dict(
+            context.get("api_usage")
+        ) or RequestUsage()
+
     for index, tag in enumerate(remaining, 1):
         print(
             f"\nExtracción {index}/{len(remaining)}: {tag}"
         )
 
-        collect_automatic(
-            root,
-            months,
-            [tag],
-            token,
-        )
+        if usage is not None:
+            with request_budget(usage):
+                collect_automatic(
+                    root,
+                    months,
+                    [tag],
+                    token,
+                )
 
-        if not clan_captured(root, months, tag):
+        if not clan_captured(root, months, tag, require_success=historical):
+            if historical:
+                break
             raise RuntimeError(
                 f"Captura incompleta: {tag}"
             )
+
+        if historical:
+            context["api_usage"] = usage.as_dict()
+            save_context(context)
 
         attempt = read_json(
             root
@@ -179,7 +205,10 @@ def extract_cycle(context):
             / f"{tag[1:]}.json"
         )
 
-        if attempt["coverage"]["status"] == "http_429":
+        if (
+            not historical
+            and attempt["coverage"]["status"] == "http_429"
+        ):
             raise RuntimeError(
                 "Límite de peticiones API alcanzado"
             )

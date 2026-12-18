@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -12,6 +13,8 @@ class TestWarlogHistorical(unittest.TestCase):
             historical_month="2026-09",
             historical_end_month=None,
             max_clans=25,
+            max_requests=3000,
+            max_429_retries=2,
             dry_run=True,
         )
 
@@ -38,7 +41,9 @@ class TestWarlogHistorical(unittest.TestCase):
         self.assertEqual(result["status"], "DRY_RUN")
         self.assertEqual(result["history"], [{"new": 1}])
         tracked_clans.assert_called_once_with(limit=25)
-        inspect_history.assert_called_once_with(["2026-09"], ["#PQL"])
+        inspect_history.assert_called_once_with(
+            ["2026-09"], ["#PQL"], max_requests=3000, max_429_retries=2
+        )
         pending_runs.assert_not_called()
         start_cycle.assert_not_called()
 
@@ -52,7 +57,9 @@ class TestWarlogHistorical(unittest.TestCase):
 
         warlog_historical.prepare_historical(self.args, result)
 
-        start_cycle.assert_called_once_with(["2026-09"], ["#PQL"], historical=True)
+        start_cycle.assert_called_once_with(
+            ["2026-09"], ["#PQL"], historical=True, api_budget=3000, max_429_retries=2
+        )
         result.assert_called_once_with("run", "prepare")
 
     @patch.object(pipeline_steps, "advance_run")
@@ -65,3 +72,68 @@ class TestWarlogHistorical(unittest.TestCase):
         run.assert_not_called()
         sync.assert_not_called()
         advance.assert_called_once_with("run", "COMPLETED")
+
+
+class TestWarlogHistoricalGuards(unittest.TestCase):
+    def setUp(self):
+        self.args = SimpleNamespace(
+            historical_month="2026-09",
+            historical_end_month=None,
+            max_clans=25,
+            max_requests=3000,
+            max_429_retries=2,
+            dry_run=False,
+        )
+
+    @patch.object(warlog_historical, "pending_runs", return_value=[{"pipeline": "cwl", "run_id": "x"}])
+    def test_conflicting_pending_run_raises(self, pending_runs):
+        with self.assertRaises(RuntimeError):
+            warlog_historical.prepare_historical(self.args, Mock())
+
+    @patch.object(warlog_historical, "pending_runs", return_value=[{"pipeline": "warlog", "run_id": "x"}])
+    @patch.object(warlog_historical, "load_context", return_value={"historical": False, "seasons": ["2026-09"]})
+    def test_pending_run_without_historical_raises(self, load_context, pending_runs):
+        with self.assertRaises(RuntimeError):
+            warlog_historical.prepare_historical(self.args, Mock())
+
+    @patch.object(warlog_historical, "pending_runs", return_value=[{"pipeline": "warlog", "run_id": "x"}])
+    @patch.object(warlog_historical, "load_context", return_value={"historical": True, "seasons": ["2026-10"]})
+    def test_matching_historical_run_with_other_months_raises(self, load_context, pending_runs):
+        with self.assertRaises(RuntimeError):
+            warlog_historical.prepare_historical(self.args, Mock())
+
+    @patch.object(warlog_historical, "pending_runs", return_value=[{"pipeline": "warlog", "run_id": "x"}] * 2)
+    def test_multiple_pending_runs_raise(self, pending_runs):
+        with self.assertRaises(RuntimeError):
+            warlog_historical.prepare_historical(self.args, Mock())
+
+    @patch.object(warlog_historical, "pending_runs", return_value=[{"pipeline": "warlog", "run_id": "x"}])
+    @patch.object(warlog_historical, "load_context", return_value={"historical": True, "seasons": ["2026-09"]})
+    @patch.object(warlog_historical, "cwl_tracked_clans", return_value=[])
+    def test_matching_historical_run_is_resumed(self, tracked_clans, load_context, pending_runs):
+        result = Mock()
+
+        warlog_historical.prepare_historical(self.args, result)
+
+        result.assert_called_once_with("x", "prepare")
+        tracked_clans.assert_not_called()
+
+
+class TestWarlogHistoricalInspection(unittest.TestCase):
+    @patch.object(warlog_historical, "select_pending_wars", return_value=([], {
+        "new": 0, "modified": 0, "unchanged": 0, "older": 0,
+    }))
+    @patch.object(warlog_historical, "read_exported_batches", return_value=({}, {}))
+    @patch.object(warlog_historical, "read_captures", return_value=([], [
+        {"payload": {"status": "ok", "history_reaches_month_start": True}},
+        {"payload": {"status": "ok", "history_reaches_month_start": False}},
+        {"payload": {"status": "http_429", "history_reaches_month_start": False}},
+    ]))
+    def test_inspect_month_partitions_observations(self, read_captures, previous, stats):
+        result = warlog_historical.inspect_month(Path("."), "2026-09")
+
+        self.assertEqual(result["available"], 0)
+        self.assertEqual(result["reaches_start"], 1)
+        self.assertEqual(result["without_start"], 1)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["new"], 0)

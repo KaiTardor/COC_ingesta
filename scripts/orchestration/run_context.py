@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+from scripts.common.api import RequestUsage
 from scripts.common.calendar import utc_now
 
 from scripts.common.config import (
@@ -92,6 +93,8 @@ def create_context(
     clans=None,
     *,
     historical=False,
+    api_budget=None,
+    max_429_retries=2,
 ):
     if pipeline not in PIPELINES:
         raise ValueError("Pipeline no válido")
@@ -125,6 +128,15 @@ def create_context(
 
     if historical:
         context["historical"] = True
+
+    if historical and (api_budget is not None or max_429_retries != 2):
+        usage = RequestUsage(
+            limit=api_budget,
+            max_429_retries=max_429_retries,
+        )
+        context["api_budget"] = api_budget
+        context["max_429_retries"] = max_429_retries
+        context["api_usage"] = usage.as_dict()
 
     path.parent.mkdir(
         parents=True,

@@ -492,6 +492,11 @@ def main():
         type=int,
         default=3000,
     )
+    parser.add_argument(
+        "--max-429-retries",
+        type=int,
+        default=2,
+    )
 
     parser.add_argument(
         "--max-per-division",
@@ -529,6 +534,7 @@ def main():
         args.max_clans < 0
         or args.max_requests < 1
         or args.max_per_division < 1
+        or args.max_429_retries < 0
     ):
         parser.error("Límites no válidos")
 

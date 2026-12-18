@@ -23,7 +23,12 @@ from scripts.common.files import (
     lock_root,
 )
 
-from scripts.common.api import fetch_json, get_token
+from scripts.common.api import (
+    RateLimitExceeded,
+    RequestBudgetExceeded,
+    fetch_json,
+    get_token,
+)
 from scripts.common.clans import clan_tags
 
 
@@ -113,6 +118,14 @@ def collect_clan_months(tag, months, token):
                 "opponent_tag": opponent_tag,
                 "payload": war,
             }
+
+    except RateLimitExceeded as error:
+        status = "http_429"
+        error_reason = str(error)
+
+    except RequestBudgetExceeded as error:
+        status = "budget_exhausted"
+        error_reason = str(error)
 
     except HTTPError as error:
         try:
@@ -461,6 +474,10 @@ def collect_automatic(root, months, tags, token):
 
             if status == "http_429":
                 print("Límite API alcanzado; ciclo detenido.")
+                break
+
+            if status == "budget_exhausted":
+                print("Presupuesto de peticiones agotado; ciclo detenido.")
                 break
 
     for month, count in totals.items():

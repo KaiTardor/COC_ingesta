@@ -3,9 +3,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.common.api import get_token
+from scripts.common.api import RequestUsage, get_token, request_budget
 from scripts.common.calendar import current_month
 from scripts.common.config import EXPORT_ROOT
+from scripts.common.files import read_json
 from scripts.common.remote_export_index import enabled, previous_warlog
 from scripts.export.exportar_warlog_incremental import (
     read_captures,
@@ -35,15 +36,32 @@ def historical_months(first, last=None):
     return months
 
 
-def inspect_history(months, tags):
+def captured_tags(root, month):
+    manifest = read_json(root / month / "manifest.json")
+    return [
+        tag for tag in sorted(manifest["clan_tags"])
+        if (root / month / "clanes" / f"{tag[1:]}.json").is_file()
+        and (root / month / "intentos" / f"{tag[1:]}.json").is_file()
+    ]
+
+
+def inspect_history(months, tags, *, max_requests=None, max_429_retries=2):
+    usage = RequestUsage(
+        limit=max_requests,
+        max_429_retries=max_429_retries,
+    )
     with TemporaryDirectory(prefix="coc-warlog-historico-") as directory:
         root = Path(directory)
-        collect_automatic(root, months, tags, get_token(interactive=False))
-        return [inspect_month(root, month) for month in months]
+        with request_budget(usage):
+            collect_automatic(root, months, tags, get_token(interactive=False))
+        return [
+            inspect_month(root, month, tags=captured_tags(root, month))
+            for month in months
+        ]
 
 
-def inspect_month(root, month):
-    wars, coverage = read_captures(root / month, month)
+def inspect_month(root, month, tags=None):
+    wars, coverage = read_captures(root / month, month, tags)
     if enabled():
         previous_wars, _ = previous_warlog(month, wars, [])
     else:
@@ -82,7 +100,13 @@ def prepare_historical(args, result):
 
     tags = cwl_tracked_clans(limit=args.max_clans)
     if tags and not args.dry_run:
-        run_id = normal_wars_daily.start_cycle(months, tags, historical=True)
+        run_id = normal_wars_daily.start_cycle(
+            months,
+            tags,
+            historical=True,
+            api_budget=args.max_requests,
+            max_429_retries=args.max_429_retries,
+        )
         return result(run_id, "prepare")
 
     return {
@@ -93,5 +117,10 @@ def prepare_historical(args, result):
         "status": "DRY_RUN" if tags else "NO_WORK",
         "seasons": months,
         "clans_queried": len(tags),
-        "history": inspect_history(months, tags) if tags else [],
+        "history": inspect_history(
+            months,
+            tags,
+            max_requests=args.max_requests,
+            max_429_retries=args.max_429_retries,
+        ) if tags else [],
     }
