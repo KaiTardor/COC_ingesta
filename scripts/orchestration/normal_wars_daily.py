@@ -81,11 +81,23 @@ def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_ret
         max_429_retries=max_429_retries,
     )
 
+    deadline_at = None
+
+    if historical:
+        from datetime import timedelta
+
+        from scripts.common.calendar import utc_now
+
+        deadline_at = (
+            utc_now() + timedelta(hours=72)
+        ).isoformat()
+
     create_run(
         pipeline="warlog",
         capture_root=relative_data_path(capture_root),
         seasons=months,
         run_id=run_id,
+        deadline_at=deadline_at,
     )
 
     print(f"Ciclo creado: {run_id}")
