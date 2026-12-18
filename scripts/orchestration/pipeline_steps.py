@@ -146,8 +146,10 @@ def prepare(args):
         if deadline is not None and utc_now().isoformat() >= deadline:
             if run.get("stage") not in {"STARTED", "EXTRACTED"}:
                 raise RuntimeError(
-                    "El ciclo ha superado su fecha límite "
-                    "y tiene trabajo irreversible"
+                    "El ciclo ha superado su fecha límite y tiene trabajo "
+                    "irreversible. Repara con: python -m "
+                    f"scripts.orchestration.recuperar_pipeline --run-id {run['run_id']} --execute. "
+                    "Si sigue fallando: --expire-run-id con --reason."
                 )
 
             expire_run(
@@ -183,6 +185,8 @@ def prepare(args):
             args.flow,
             args.max_clans,
             True,
+            max_requests=args.max_requests,
+            max_429_retries=args.max_429_retries,
         )
 
     if run_id is None:
@@ -373,6 +377,30 @@ def finalize(run, context):
     run_id = run["run_id"]
     flow = run["pipeline"]
 
+    if (
+        flow == "warlog"
+        and context.get("historical")
+        and context.get("clans")
+        and context.get("capture_root")
+    ):
+        from scripts.orchestration.run_context import resolve_data_path
+        from scripts.tracking.recovery_requests import (
+            classify_captures,
+            finalize_run_request,
+        )
+
+        recovery_status, last_month = classify_captures(
+            resolve_data_path(context["capture_root"]),
+            context["seasons"],
+            context["clans"][0],
+        )
+
+        finalize_run_request(
+            run_id,
+            recovery_status,
+            last_month,
+        )
+
     if flow in {"warlog", "currentwar"}:
 
         FLOWS[flow].update_tracking(context)
@@ -445,8 +473,10 @@ def process_step(args):
     ):
         if run.get("stage") not in {"STARTED", "EXTRACTED"}:
             raise RuntimeError(
-                "El ciclo ha superado su fecha límite "
-                "y tiene trabajo irreversible"
+                "El ciclo ha superado su fecha límite y tiene trabajo "
+                "irreversible. Repara con: python -m "
+                f"scripts.orchestration.recuperar_pipeline --run-id {run_id} --execute. "
+                "Si sigue fallando: --expire-run-id con --reason."
             )
 
         expire_run(

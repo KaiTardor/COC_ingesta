@@ -84,7 +84,91 @@ def process_pending(run, retry_failed=False):
     )
 
 
-def start_tracking_flow(flow, limit, execute):
+RECOVERY_CLAIM_HOURS = 72
+
+
+def start_recovery_flow(max_requests=3000, max_429_retries=2):
+    """Arranca, si toca, un run histórico acotado para una solicitud.
+
+    Se ejecuta dentro del workflow programado de warlog (sin workflow
+    por petición), como máximo una vez por intervalo de recuperación,
+    de modo que la ingesta ordinaria conserva la prioridad.
+    """
+
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from scripts.common.calendar import utc_now
+    from scripts.orchestration.warlog_historical import historical_months
+    from scripts.tracking.recovery_requests import (
+        claim_requests,
+        finalize_run_request,
+        release_claimed_request_sql,
+        release_expired_requests,
+    )
+
+    release_expired_requests()
+
+    run_id = str(uuid4())
+    claim_expires_at = (
+        utc_now() + timedelta(hours=RECOVERY_CLAIM_HOURS)
+    ).isoformat()
+
+    claimed = claim_requests(
+        limit=1,
+        run_id=run_id,
+        claim_expires_at=claim_expires_at,
+    )
+
+    if not claimed:
+        return None
+
+    row = claimed[0]
+    request_id = row["request_id"]
+
+    try:
+        months = historical_months(
+            row["months_from"],
+            row["months_to"] or row["months_from"],
+        )
+
+        if row.get("last_recovered_month"):
+            months = [
+                month for month in months
+                if month > row["last_recovered_month"]
+            ]
+
+        if not months:
+            finalize_run_request(
+                run_id,
+                "recovered",
+                row.get("last_recovered_month"),
+            )
+            return None
+
+        print("Recuperación histórica:", row["clan_tag"])
+        print("Meses:", ", ".join(months))
+
+        return normal_wars_daily.start_cycle(
+            months,
+            [row["clan_tag"]],
+            historical=True,
+            api_budget=min(max_requests, int(row["max_requests"])),
+            max_429_retries=min(
+                max_429_retries,
+                int(row["max_429_retries"]),
+            ),
+            run_id=run_id,
+        )
+
+    except Exception:
+        from scripts.common.databricks import execute_sql
+
+        execute_sql(release_claimed_request_sql(request_id))
+        raise
+
+
+def start_tracking_flow(flow, limit, execute, max_requests=3000, max_429_retries=2):
     months = months_to_process(
         grace_days=MONTH_GRACE_DAYS
     )
@@ -98,7 +182,22 @@ def start_tracking_flow(flow, limit, execute):
     print("Temporadas:", ", ".join(months))
     print("Clanes pendientes:", len(clans))
 
-    if not execute or not clans:
+    if not execute:
+        return None
+
+    if flow == "warlog":
+        from scripts.tracking.recovery_requests import recovery_due
+
+        if recovery_due():
+            run_id = start_recovery_flow(
+                max_requests=max_requests,
+                max_429_retries=max_429_retries,
+            )
+
+            if run_id is not None:
+                return run_id
+
+    if not clans:
         return None
 
     return FLOWS[flow].start_cycle(

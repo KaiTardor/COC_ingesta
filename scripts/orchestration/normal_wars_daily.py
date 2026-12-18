@@ -63,8 +63,9 @@ from scripts.orchestration.recuperar_pipeline import (
 )
 
 
-def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2):
-    run_id = str(uuid4())
+def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2,
+                run_id=None):
+    run_id = run_id or str(uuid4())
 
     capture_root = (
         RUNS_ROOT / run_id / "captures"

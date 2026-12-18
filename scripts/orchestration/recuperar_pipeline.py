@@ -22,6 +22,7 @@ from scripts.batches.ingestar_lote import (
 
 from scripts.orchestration.pipeline_state import (
     literal,
+    expire_run,
     get_run,
     get_batch,
     get_batches,
@@ -347,9 +348,61 @@ def main():
         action="store_true",
     )
 
+    parser.add_argument(
+        "--expire-run-id",
+        help=(
+            "Escalado manual: marca EXPIRED un ciclo atascado tras "
+            "EXPORTED. La fila y sus lotes se conservan y el ciclo "
+            "puede repararse después con --run-id."
+        ),
+    )
+
+    parser.add_argument(
+        "--reason",
+        help="Motivo del escalado manual (obligatorio con --expire-run-id)",
+    )
+
     args = parser.parse_args()
 
     try:
+        if args.expire_run_id:
+            if not args.execute or not args.reason:
+                parser.error(
+                    "--expire-run-id requiere --execute y --reason"
+                )
+
+            run = get_run(args.expire_run_id)
+
+            if run["status"] == "SUCCESS":
+                parser.error("El ciclo ya está completado")
+
+            if run["stage"] in {"STARTED", "EXTRACTED"}:
+                parser.error(
+                    "Un ciclo en STARTED/EXTRACTED caduca automáticamente "
+                    "por intentos o fecha límite"
+                )
+
+            print(
+                "Escalado manual del ciclo:",
+                args.expire_run_id,
+                "etapa:",
+                run["stage"],
+            )
+            print(
+                "La fila y sus lotes se conservan; "
+                "repara con --run-id y --execute."
+            )
+
+            expire_run(
+                args.expire_run_id,
+                "MANUAL",
+                args.reason,
+            )
+
+            print("Ciclo marcado EXPIRED.")
+            return
+
+
         if not args.execute:
             inspect_pending()
 
