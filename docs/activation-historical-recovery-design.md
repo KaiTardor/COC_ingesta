@@ -187,11 +187,21 @@ Then `finalize_run_request` sets `request_status`: `DONE` for
 (remaining work returns to the queue, checkpoint preserved), and
 `EXPIRED` once `attempt_count` reaches 3.
 
-## 7. Fairness
+## 7. Scheduling and fairness
 
-The recovery consumer runs inside the scheduled warlog workflow, at most
-once per `RECOVERY_INTERVAL_HOURS` (24 h), so ordinary ingestion keeps the
-priority and recovery cannot starve. Requests are FIFO by
-`priority, request_id`: newly activated clans join the back of the queue
-instead of starving older ones.
+`warlog.yml` keeps its ordinary scheduled job unchanged and adds a second
+job (`recovery`, `needs: run-pipeline`) that calls the same reusable
+pipeline with `mode: recovery`. Both ordinary executions per day are
+preserved; recovery runs only after ordinary ingestion, never instead of
+it, and never for every user request.
 
+- `prepare --mode recovery` first resumes any pending cycle (pipeline
+  consistency), then claims at most one request.
+- The recovery job is bounded (`max_requests`, 429 cap, closed-month
+  window, run deadline and attempt cap), and pending requests stay queued
+  when nothing can run.
+- Requests are FIFO by `priority, request_id`: newly activated clans join
+  the queue without starving older ones.
+- A failed recovery cannot starve later ordinary runs: it is a separate
+  run, expired by attempts/deadline while in STARTED/EXTRACTED, and a
+  reviewed escalation exists for cycles stuck past EXPORTED.

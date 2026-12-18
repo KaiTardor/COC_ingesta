@@ -45,10 +45,10 @@ RUNNING; expired requests are excluded.
 
 ## 4. Consumption in the scheduled warlog pipeline
 
-- In `scripts/orchestration/pipeline.py:start_tracking_flow` (or
-  `pipeline_steps.prepare`), after the ordinary due-clan selection, claim up
-  to N queued requests (default N=5) and merge their clan tags into the run
-  worklist (deduped; ordinary due clans keep priority).
+- The ordinary job is untouched; `warlog.yml` adds a second job in
+  `mode: recovery` that runs after it (`needs`).
+- `prepare --mode recovery` resumes any pending cycle first, then claims at
+  most one queued request and starts its bounded historical run.
 - Each request is executed as one bounded historical run (months from
   `historical_months(months_from, months_to)`; budget from max_requests,
   429 cap from max_429_retries) using the reuse built in the PR #8 work
