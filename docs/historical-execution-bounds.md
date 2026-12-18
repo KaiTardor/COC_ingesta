@@ -1,8 +1,8 @@
-# Historical execution bounds (review note)
+# Historical execution bounds
 
-This note records which bounds were implemented on the `feature/warlog-historico`
-branch and which require a control-table schema extension that cannot be created
-from this repository.
+This note records the bounds implemented on the `feature/warlog-historico`
+branch. All of them are enforced by code; the control-table extension they
+rely on has been applied in Databricks DEV.
 
 ## Implemented in this branch
 
@@ -25,26 +25,34 @@ from this repository.
 - **Bounded admission**: historical runs are bounded by the explicit closed
   month range, `max_clans` (default 25, 0 = all tracked clans) and
   `max_requests` (default 3000).
+- **Run-level attempts**: `control.pipeline_runs.run_attempts` with
+  `MAX_RUN_ATTEMPTS = 3`; `attempt_run()` counts resumes and returns `None` at
+  the cap. Existing rows are NULL, so the increment uses
+  `coalesce(run_attempts, 0) + 1`.
+- **Execution deadline**: historical runs get `deadline_at` (72 h) in
+  `start_cycle`.
+- **Terminal state**: `expire_run()` marks a run `EXPIRED` and
+  `pending_runs()` excludes `EXPIRED`, so an expired run no longer blocks
+  warlog/currentwar/CWL ingestion.
 
-## Outstanding: run-level attempts and deadlines
+## Safety rules
 
-`pending_runs()` treats every non-`SUCCESS` run as pending, so a historical run
-that keeps failing (for example by the new attempt caps) can block ordinary
-warlog/currentwar/CWL ingestion indefinitely. The existing control tables do
-not have run-level attempt counters or deadlines. The required (schema-side)
-extension is:
+- A run is expired automatically only while it is in `STARTED` or
+  `EXTRACTED` (partial captures, nothing uploaded). A cycle that reached
+  `EXPORTED` or later is never expired automatically: files may already be
+  uploaded or Bronze/dbt may have started.
+- For those cycles, repair with:
+  `python -m scripts.orchestration.recuperar_pipeline --run-id <id> --execute`
+  (batches/captures are resumed safely).
+- If a reviewed repair keeps failing and blocks ordinary workflows, the
+  documented escalation is:
+  `python -m scripts.orchestration.recuperar_pipeline --expire-run-id <id> --execute --reason "<motivo>"`.
+  The row and its batches are preserved and the cycle can still be repaired
+  later with `--run-id`.
 
-1. `control.pipeline_runs` gains `run_attempts INT` (default 0) and, for
-   historical runs, `deadline_at TIMESTAMP`.
-2. New helpers next to `resume_run`/`fail_run`:
-   - `attempt_run(run_id)`: CAS increment while
-     `status='FAILED' and attempts < MAX_RUN_ATTEMPTS` (3, matching
-     `MAX_JOB_ATTEMPTS`); otherwise no-op.
-   - `expire_run(run_id)`: terminal `status='EXPIRED'` with
-     `error_stage='DEADLINE'`, leaving `stage` unchanged.
-3. `pending_runs()` becomes `where status not in ('SUCCESS','EXPIRED')`.
-4. `process_step`/`prepare` check `deadline_at` from the run context (or run
-   row) before resuming and call `expire_run` when overdue.
+## Schema (COC_Medallion, `infra/databricks/`)
 
-This was not implemented here because the control table cannot be altered from
-this repository; it requires the Databricks schema change by the DBA/owner.
+- `03_add_pipeline_runs_bounds.{dev,pro}.sql`: `run_attempts int`,
+  `deadline_at timestamp`. Databricks has no `ADD COLUMN IF NOT EXISTS`;
+  the file documents the `DESCRIBE TABLE` precheck.
+- `05_validate_control_schema.{dev,pro}.sql`: read-only post-migration checks.
