@@ -284,16 +284,16 @@ jobs:
                   )
 
               for month in result.get("history", []):
-                print(
-                    f"- **{month['month']}:** {month['available']} perspectivas recuperables, "
-                    f"{month['new']} nuevas y {month['modified']} actualizables. "
-                    f"Clanes con historial hasta el inicio del mes: {month['reaches_start']}. "
-                    f"Sin alcance confirmado: {month['without_start']}. "
-                    f"Consultas fallidas: {month['failed']}.",
-                    file=summary,
-                )
+                  print(
+                      f"- **{month['month']}:** {month['available']} perspectivas recuperables, "
+                      f"{month['new']} nuevas y {month['modified']} actualizables. "
+                      f"Clanes con historial hasta el inicio del mes: {month['reaches_start']}. "
+                      f"Sin alcance confirmado: {month['without_start']}. "
+                      f"Consultas fallidas: {month['failed']}.",
+                      file=summary,
+                  )
 
-              if result.get("has_work") and not path.exists():
+              if not path.exists():
                   print(
                       "\nNo se dispone de resultado final.",
                       file=summary,
