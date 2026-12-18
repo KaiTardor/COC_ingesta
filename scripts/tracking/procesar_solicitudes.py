@@ -51,4 +51,8 @@ def process_requests(requests, *, lookup_clan, execute_merge):
     if activations:
         execute_merge(build_merge(activations, requested_at_by_tag=activations))
 
+        from scripts.tracking.recovery_requests import register_requests
+
+        register_requests(list(activations))
+
     return results

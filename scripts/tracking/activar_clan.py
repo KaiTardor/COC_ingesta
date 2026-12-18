@@ -220,6 +220,10 @@ def activate_clans(tags, manual=False, execute=False):
 
     print("Resultado MERGE:", result)
 
+    from scripts.tracking.recovery_requests import register_requests
+
+    register_requests(tags)
+
 
 def activate_clan(tag, manual=False, execute=False):
     return activate_clans(

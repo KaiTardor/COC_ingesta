@@ -17,6 +17,13 @@ def request(request_id, tag, day=3):
 
 class TestTrackingRequests(unittest.TestCase):
 
+    def setUp(self):
+        from unittest.mock import patch
+
+        patcher = patch("scripts.tracking.recovery_requests.register_request")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_batch_deduplicates_clans_and_uses_latest_activation(self):
         requests = [
             request("first", "#2PP"),
