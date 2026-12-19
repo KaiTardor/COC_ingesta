@@ -44,8 +44,15 @@ inventario o alguna referencia, la eliminación se cancela.
 
 ## Cron semanal y PRO
 
-La eliminación automática semanal requiere, además de la fusión en la rama
-predeterminada, autorizar esa rama en el entorno `DEV` y activar
-`COC_GOLD_RETENTION_WEEKLY_ENABLED=true`. La retención manual en PRO exige su
-propia aprobación con `COC_GOLD_RETENTION_PRO_ENABLED=true`. Ninguna de esas
-variables está activada en esta integración.
+El cron `45 6 * * 0` ejecuta dos jobs de Gold: `gold` en `DEV` (si
+`COC_GOLD_RETENTION_WEEKLY_ENABLED=true`) y `gold-pro` en `PRO` (si
+`COC_GOLD_RETENTION_PRO_ENABLED=true`). El de PRO se omite sin fallar mientras
+su variable no esté activada. Ambos usan `.github/workflows/gold_retention.yml`
+con la misma lógica y sus propias variables de entorno, y no cambian los
+horarios de ingesta. El dry-run manual en PRO no requiere aprobación; aplicar
+borrados en PRO (`execute=true`) exige `COC_GOLD_RETENTION_PRO_ENABLED=true`.
+
+Configuración del entorno `PRO` para habilitarla más adelante:
+`COC_GOLD_CLOUDFLARE_ACCOUNT_ID`, el secreto `COC_GOLD_CLOUDFLARE_READ_TOKEN`,
+`COC_GOLD_LEGACY_WORKER_SNAPSHOTS` y, por último,
+`COC_GOLD_RETENTION_PRO_ENABLED=true`.

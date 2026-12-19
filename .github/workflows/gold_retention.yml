@@ -1,0 +1,108 @@
+name: Gold retention
+
+# Política de retención de snapshots Gold, reutilizable por maintenance.yml.
+# Conserva 3 snapshots válidos en DEV o 5 en PRO, más latest.json, el
+# publicado y la versión anterior de Cloudflare. No borra snapshots
+# incompletos ni en exportación.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Databricks and Cloudflare environment
+        required: true
+        type: string
+      scheduled:
+        description: True when called by the schedule event
+        required: true
+        type: boolean
+      execute:
+        description: Apply the policy instead of a dry-run
+        required: true
+        type: boolean
+      expected_candidate:
+        description: Comma-separated snapshot IDs required as the exact candidate set
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  gold:
+    environment: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ inputs.environment }}
+      SCHEDULED: ${{ inputs.scheduled }}
+      WEEKLY_ENABLED: ${{ vars.COC_GOLD_RETENTION_WEEKLY_ENABLED }}
+      PRO_ENABLED: ${{ vars.COC_GOLD_RETENTION_PRO_ENABLED }}
+      EXECUTE_GOLD: ${{ inputs.execute }}
+      EXPECTED_CANDIDATES: ${{ inputs.expected_candidate }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
+      COC_DATABRICKS_DBT_JOB_ID: ${{ vars.COC_DATABRICKS_DBT_JOB_ID }}
+      COC_GOLD_LEGACY_WORKER_SNAPSHOTS: ${{ vars.COC_GOLD_LEGACY_WORKER_SNAPSHOTS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.COC_GOLD_CLOUDFLARE_READ_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.COC_GOLD_CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+    steps:
+      - name: Check Gold retention approval
+        id: gate
+        run: |
+          if [[ "$SCHEDULED" == true ]]; then
+            if [[ "$TARGET" == DEV && "$WEEKLY_ENABLED" != true ]]; then
+              echo 'Weekly Gold retention is disabled.'
+              exit 0
+            fi
+            if [[ "$TARGET" == PRO && "$PRO_ENABLED" != true ]]; then
+              echo 'PRO Gold retention has not been approved.'
+              exit 0
+            fi
+          elif [[ "$TARGET" == PRO && "$EXECUTE_GOLD" == true && "$PRO_ENABLED" != true ]]; then
+            echo 'PRO Gold retention has not been approved.'
+            exit 1
+          fi
+          : "${CLOUDFLARE_API_TOKEN:?Missing read-only Cloudflare token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        run: python -m pip install -r requirements.txt
+      - name: Apply Gold retention policy
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -o pipefail
+          args=(--environment "$TARGET")
+          if [[ "$EXECUTE_GOLD" == true ]]; then
+            args+=(--execute)
+          fi
+          if [[ -n "$EXPECTED_CANDIDATES" ]]; then
+            IFS=',' read -r -a expected_ids <<< "$EXPECTED_CANDIDATES"
+            for identifier in "${expected_ids[@]}"; do
+              identifier="${identifier#"${identifier%%[![:space:]]*}"}"
+              identifier="${identifier%"${identifier##*[![:space:]]}"}"
+              if [[ ! "$identifier" =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]; then
+                echo "Invalid expected Gold snapshot: $identifier" >&2
+                exit 1
+              fi
+              args+=(--expect "$identifier")
+            done
+          fi
+          python -m scripts.maintenance.cleanup_gold "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
