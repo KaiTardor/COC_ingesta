@@ -24,7 +24,7 @@ on:
           - gold
         default: captures
       expected_gold_candidate:
-        description: Optional snapshot ID from the Gold dry-run; require exactly this candidate
+        description: Comma-separated snapshot IDs from the Gold dry-run; require exactly these candidates
         type: string
         default: ''
 
@@ -89,7 +89,7 @@ jobs:
       WEEKLY_ENABLED: ${{ vars.COC_GOLD_RETENTION_WEEKLY_ENABLED }}
       PRO_ENABLED: ${{ vars.COC_GOLD_RETENTION_PRO_ENABLED }}
       EXECUTE_GOLD: ${{ inputs.execute }}
-      EXPECTED_CANDIDATE: ${{ inputs.expected_gold_candidate }}
+      EXPECTED_CANDIDATES: ${{ inputs.expected_gold_candidate }}
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
       COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
@@ -137,7 +137,16 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == schedule || "$EXECUTE_GOLD" == true ]]; then
             args+=(--execute)
           fi
-          if [[ -n "$EXPECTED_CANDIDATE" ]]; then
-            args+=(--expect "$EXPECTED_CANDIDATE")
+          if [[ -n "$EXPECTED_CANDIDATES" ]]; then
+            IFS=',' read -r -a expected_ids <<< "$EXPECTED_CANDIDATES"
+            for identifier in "${expected_ids[@]}"; do
+              identifier="${identifier#"${identifier%%[![:space:]]*}"}"
+              identifier="${identifier%"${identifier##*[![:space:]]}"}"
+              if [[ ! "$identifier" =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]; then
+                echo "Invalid expected Gold snapshot: $identifier" >&2
+                exit 1
+              fi
+              args+=(--expect "$identifier")
+            done
           fi
           python -m scripts.maintenance.cleanup_gold "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

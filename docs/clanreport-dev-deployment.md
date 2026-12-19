@@ -179,9 +179,10 @@ gh workflow run maintenance.yml --repo KaiTardor/COC_ingesta \
   -f environment=DEV -f policy=gold
 ```
 
-Para una ejecución controlada con un único candidato, añade
-`-f execute=true -f expected_gold_candidate=<snapshot-id>` al mismo
-comando. El candidato debe seguir coincidiendo con el dry-run. Para usar
+Para una ejecución controlada, añade `-f execute=true` y
+`-f expected_gold_candidate=<id1>,<id2>` al mismo comando; admite uno o
+varios IDs separados por comas. La lista debe seguir coincidiendo
+exactamente con los candidatos del dry-run. Para usar
 el cron semanal existente, incorpora el cambio a la rama predeterminada
 y, tras la validación DEV, autoriza esa rama en el entorno GitHub `DEV`
 y activa `COC_GOLD_RETENTION_WEEKLY_ENABLED=true`. Ese cron solo puede borrar Gold de DEV; el borrado
