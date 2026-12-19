@@ -199,7 +199,7 @@ class GoldRetention:
         try:
             data, manifest = self.document(f"{path}/manifest.json")
             tables = manifest["tables"]
-            allowed = (TABLES, DEV_TABLES) if self.environment == "DEV" else (TABLES,)
+            allowed = (TABLES, DEV_TABLES)
             created = datetime.fromisoformat(manifest["created_at_utc"])
             if (manifest["format_version"] != 1 or manifest["catalog"] != self.catalog
                     or manifest["schema"] != "gold" or manifest["snapshot_id"] != identifier

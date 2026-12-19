@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from scripts.orchestration.normal_wars_daily import (
     clan_captured,
+    extract_cycle,
     update_tracking,
 )
 
@@ -91,6 +92,21 @@ class TestNormalWarsDaily(unittest.TestCase):
                 self.tag,
             )
         )
+
+    def test_ordinary_extraction_collects_before_validating_capture(self):
+        context = {"capture_root": "runs/example/captures", "seasons": self.months, "clans": [self.tag]}
+
+        def collect(_root, months, _tags, _token):
+            for month in months:
+                self.save_capture(month, "2026-12-01T10:00:00+00:00")
+
+        with patch(f"{MODULE}.resolve_data_path", return_value=self.root), \
+                patch(f"{MODULE}.get_token", return_value="fixture"), \
+                patch(f"{MODULE}.collect_automatic", side_effect=collect) as collector:
+            self.assertEqual(extract_cycle(context), 1)
+
+        collector.assert_called_once_with(self.root, self.months, [self.tag], "fixture")
+        self.assertNotIn("api_usage", context)
 
     def test_inconsistent_capture_timestamps(self):
         self.save_capture(

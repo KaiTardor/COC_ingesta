@@ -71,14 +71,18 @@ class TestTrackingSeeds(unittest.TestCase):
         with patch(
             "scripts.tracking.activar_clan.execute_sql"
         ) as execute_sql:
+            with patch(
+                "scripts.tracking.recovery_requests.register_requests"
+            ) as register_requests:
 
-            activate_clans(
-                ["#2000C92CR", "#2002CR9VR"],
-                manual=True,
-                execute=True,
-            )
+                activate_clans(
+                    ["#2000C92CR", "#2002CR9VR"],
+                    manual=True,
+                    execute=True,
+                )
 
             execute_sql.assert_called_once()
+            register_requests.assert_called_once()
 
     def test_inspection_does_not_write(self):
         with patch(
