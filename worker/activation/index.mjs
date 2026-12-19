@@ -273,7 +273,9 @@ async function approve(db, env, id) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const inbox = env.REQUESTS_DB && (env.COC_ACTIVATION_CATALOG === "dev_coc" || env.COC_ACTIVATION_CATALOG === "pro_coc");
+    const inbox = env.REQUESTS_DB && (env.COC_ACTIVATION_CATALOG === "dev_coc" || env.COC_ACTIVATION_CATALOG === "pro_coc")
+      ? env.REQUESTS_DB
+      : undefined;
     if (inbox && url.pathname === "/request") {
       if (!env.PUBLIC_SITE_ORIGIN || request.headers.get("Origin") !== env.PUBLIC_SITE_ORIGIN) {
         return json({ error: "forbidden" }, 403);

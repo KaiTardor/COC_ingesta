@@ -12,7 +12,7 @@ COC_RECOVERY_LOOKBACK_MONTHS = "3"
 [[d1_databases]]
 binding = "REQUESTS_DB"
 database_name = "clanreport-requests-pro"
-database_id = "REPLACE_WITH_PRO_D1_ID"
+database_id = "3aa136f7-0ed0-41af-a674-75d4e485bcbd"
 
 [triggers]
 crons = ["17 * * * *"]
