@@ -1,0 +1,18 @@
+name = "coc-activation-pro"
+main = "index.mjs"
+compatibility_date = "2026-12-03"
+workers_dev = true
+preview_urls = false
+
+[vars]
+COC_ACTIVATION_CATALOG = "pro_coc"
+PUBLIC_SITE_ORIGIN = "https://clanreport-web.clanreport.workers.dev"
+COC_RECOVERY_LOOKBACK_MONTHS = "3"
+
+[[d1_databases]]
+binding = "REQUESTS_DB"
+database_name = "clanreport-requests-pro"
+database_id = "3aa136f7-0ed0-41af-a674-75d4e485bcbd"
+
+[triggers]
+crons = ["17 * * * *"]
