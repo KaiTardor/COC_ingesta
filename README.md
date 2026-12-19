@@ -332,6 +332,11 @@ de procesamiento que no sean necesarios.
 Los workflows de ingesta comparten un grupo de
 concurrencia para serializar las escrituras.
 
+La recuperación histórica de `warlog.yml` corre después de la ingesta
+ordinaria: manual en DEV o PRO y, en PRO, también desde el cron si
+`COC_RECOVERY_SCHEDULE_ENABLED=true` (reserva de 24 h y una solicitud como
+máximo por ejecución).
+
 Las ejecuciones programadas pueden sufrir retrasos.
 La recuperación operacional permite continuar un ciclo
 pendiente en ejecuciones posteriores.

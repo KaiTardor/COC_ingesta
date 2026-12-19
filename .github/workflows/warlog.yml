@@ -32,15 +32,23 @@ jobs:
 
   # La recuperación histórica se ejecuta después de la ingesta ordinaria
   # (needs), nunca en su lugar, y como máximo procesa una solicitud.
+  # Manual: DEV o PRO. Programada: solo PRO, con reserva de 24 h (una
+  # recuperación al día como máximo) y activada explícitamente por
+  # COC_RECOVERY_SCHEDULE_ENABLED. No cambia el cron de ingesta.
   recovery:
     needs: run-pipeline
-    if: github.event_name == 'workflow_dispatch' && (inputs.environment == 'DEV' || inputs.environment == 'PRO')
+    if: >-
+      (github.event_name == 'workflow_dispatch'
+        && (inputs.environment == 'DEV' || inputs.environment == 'PRO'))
+      || (github.event_name == 'schedule'
+        && vars.COC_RECOVERY_SCHEDULE_ENABLED == 'true')
     uses: ./.github/workflows/pipeline.yml
     with:
-      environment: ${{ inputs.environment }}
+      environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: warlog
       mode: recovery
       max_clans: 1
       max_requests: 1500
       max_429_retries: 2
+      recovery_interval_hours: ${{ github.event_name == 'schedule' && 24 || 0 }}
     secrets: inherit
