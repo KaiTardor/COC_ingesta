@@ -1,8 +1,14 @@
 import unittest
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import URLError
 
 from unittest.mock import Mock, call, patch
 
-from scripts.orchestration import pipeline_steps, warlog_historical
+from scripts.common.api import RequestUsage, RequestBudgetExceeded, _request_usage
+from scripts.common.calendar import utc_now
+from scripts.orchestration import normal_wars_daily, pipeline_steps, warlog_historical
 
 
 ROW = {
@@ -88,7 +94,7 @@ class TestStartRecoveryRequest(unittest.TestCase):
         with patch("scripts.tracking.recovery_requests.release_expired_requests"):
             with patch("scripts.tracking.recovery_requests.claim_requests",
                        return_value=[row] if row else []):
-                with patch("scripts.tracking.recovery_requests.finalize_run_request",
+                with patch("scripts.tracking.recovery_requests.finalize_batch_requests",
                            return_value="QUEUED") as finalize:
                     with patch.object(warlog_historical.normal_wars_daily,
                                       "start_cycle",
@@ -132,7 +138,7 @@ class TestStartRecoveryRequest(unittest.TestCase):
             with patch("scripts.tracking.recovery_requests.release_expired_requests"):
                 with patch("scripts.tracking.recovery_requests.claim_requests",
                            return_value=[ROW]):
-                    with patch("scripts.tracking.recovery_requests.finalize_run_request") as finalize:
+                    with patch("scripts.tracking.recovery_requests.finalize_batch_requests") as finalize:
                         with patch.object(warlog_historical.normal_wars_daily,
                                           "start_cycle",
                                           side_effect=RuntimeError("boom")):
@@ -142,7 +148,133 @@ class TestStartRecoveryRequest(unittest.TestCase):
         finalize.assert_called_once()
 
 
+class TestRecoveryBatch(unittest.TestCase):
+    def context(self, count, budget=3000):
+        requests = [
+            dict(ROW, request_id=f"chw-{i}", clan_tag=f"#{i}", months=["2026-09"])
+            for i in range(count)
+        ]
+        return {
+            "run_id": "batch",
+            "capture_root": "captures",
+            "created_at": utc_now().isoformat(),
+            "api_usage": RequestUsage(limit=budget).as_dict(),
+            "recovery_requests": requests,
+            "recovery_attempted": [],
+        }
+
+    def test_one_run_for_one_ten_and_twenty_clans(self):
+        for count in (1, 10, 20):
+            with self.subTest(count=count):
+                requests = self.context(count)["recovery_requests"]
+                requests[-1]["last_recovered_month"] = "2026-09"
+                with patch("scripts.tracking.recovery_requests.release_expired_requests"), \
+                        patch("scripts.tracking.recovery_requests.claim_requests", return_value=requests) as claim, \
+                        patch.object(warlog_historical, "current_month", return_value="2026-12"), \
+                        patch.object(normal_wars_daily, "start_cycle") as start:
+                    warlog_historical.start_recovery_request(max_clans=count)
+                self.assertEqual(claim.call_args.kwargs["limit"], count)
+                self.assertFalse(claim.call_args.kwargs["charge_attempt"])
+                start.assert_called_once()
+                self.assertEqual(len(start.call_args.args[1]), count)
+                self.assertEqual(start.call_args.kwargs["recovery_requests"][-1]["months"], ["2026-10"])
+
+    def test_budget_and_independent_results_with_deferred_requests(self):
+        context = self.context(10, budget=3)
+
+        def collect(_root, _months, tags, _token):
+            usage = _request_usage.get()
+            usage.check()
+            usage.requests += 1
+
+        with TemporaryDirectory() as root, \
+                patch.object(normal_wars_daily, "get_token"), \
+                patch.object(normal_wars_daily, "save_context"), \
+                patch.object(normal_wars_daily, "collect_automatic", side_effect=collect), \
+                patch("scripts.tracking.recovery_requests.classify_captures",
+                      side_effect=[("recovered", "2026-09"), ("temporary_failure", None), ("inaccessible", None)]), \
+                patch("scripts.tracking.recovery_requests.finalize_batch_requests") as settle:
+            normal_wars_daily.extract_recovery_batch(context, Path(root))
+            warlog_historical.finalize_recovery_batch(context)
+        self.assertEqual(context["api_usage"]["requests"], 3)
+        self.assertEqual(settle.call_args.args, ("batch", [
+            ("chw-0", "recovered", "2026-09", True),
+            ("chw-1", "temporary_failure", None, True),
+            ("chw-2", "inaccessible", None, True),
+            *((f"chw-{i}", "pending", None, False) for i in range(3, 10)),
+        ]))
+
+    def test_extracts_and_classifies_each_clan_in_batches_of_one_ten_and_twenty(self):
+        for count in (1, 10, 20):
+            context = self.context(count)
+
+            def pages(tag, _token):
+                _request_usage.get().requests += 1
+                if tag == "#1":
+                    raise URLError("temporary outage")
+                yield {"endTime": "20260901T000000.000Z"}
+
+            with self.subTest(count=count), TemporaryDirectory() as root, \
+                    patch.object(normal_wars_daily, "get_token"), \
+                    patch.object(normal_wars_daily, "save_context"), \
+                    patch("scripts.extraction.buscar_guerras_normales.warlog", side_effect=pages), \
+                    patch("scripts.orchestration.run_context.resolve_data_path", return_value=Path(root)), \
+                    patch("scripts.tracking.recovery_requests.finalize_batch_requests") as settle:
+                self.assertEqual(normal_wars_daily.extract_recovery_batch(context, Path(root)), count)
+                warlog_historical.finalize_recovery_batch(context)
+            self.assertEqual(context["api_usage"]["requests"], count)
+            self.assertEqual(settle.call_args.args[1], [
+                (f"chw-{i}", "temporary_failure", None, True) if i == 1
+                else (f"chw-{i}", "recovered", "2026-09", True)
+                for i in range(count)
+            ])
+
+    def test_interruption_does_not_spend_reserved_budget_twice(self):
+        context = self.context(20, budget=3)
+        checkpoints = []
+        with TemporaryDirectory() as root, \
+                patch.object(normal_wars_daily, "get_token"), \
+                patch.object(normal_wars_daily, "save_context",
+                             side_effect=lambda state: checkpoints.append(deepcopy(state))), \
+                patch.object(normal_wars_daily, "collect_automatic", side_effect=InterruptedError) as collect:
+            with self.assertRaises(InterruptedError):
+                normal_wars_daily.extract_recovery_batch(context, Path(root))
+            self.assertEqual(normal_wars_daily.extract_recovery_batch(checkpoints[-1], Path(root)), 1)
+            collect.assert_called_once()
+        with self.assertRaises(RequestBudgetExceeded):
+            RequestUsage.from_dict(checkpoints[-1]["api_usage"]).check()
+
+    def test_batch_stops_after_shared_429_limit(self):
+        context = self.context(10)
+
+        def rate_limited(*_):
+            usage = _request_usage.get()
+            usage.requests = 3
+            usage.retries_429 = 3
+
+        with TemporaryDirectory() as root, \
+                patch.object(normal_wars_daily, "get_token"), \
+                patch.object(normal_wars_daily, "save_context"), \
+                patch.object(normal_wars_daily, "collect_automatic", side_effect=rate_limited) as collect:
+            self.assertEqual(normal_wars_daily.extract_recovery_batch(context, Path(root)), 1)
+            collect.assert_called_once()
+        self.assertEqual(context["api_usage"]["requests"], 3)
+
+
 class TestOrdinaryPreparePreemptsHistorical(unittest.TestCase):
+    def test_batch_with_reserved_export_is_not_preempted(self):
+        run = {"run_id": "batch", "pipeline": "warlog", "stage": "EXTRACTED",
+               "deadline_at": "2026-01-01T00:00:00+00:00"}
+        context = {"historical": True, "recovery_requests": [ROW],
+                   "reserved_batches": ["2026-09/lote_001"]}
+        with patch.object(pipeline_steps, "pending_runs", return_value=[run]), \
+                patch.object(pipeline_steps, "load_context", return_value=context), \
+                patch.object(pipeline_steps, "expire_run") as expire, \
+                patch.object(pipeline_steps, "result") as result:
+            pipeline_steps.prepare(args(mode="track", flow="warlog"))
+        result.assert_called_once_with("batch", "prepare")
+        expire.assert_not_called()
+
     def test_historical_started_run_is_preempted_for_ordinary_ingestion(self):
         run = {
             "run_id": "hist-run",

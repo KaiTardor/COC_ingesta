@@ -334,8 +334,11 @@ concurrencia para serializar las escrituras.
 
 La recuperación histórica de `warlog.yml` corre después de la ingesta
 ordinaria: manual en DEV o PRO y, en PRO, también desde el cron si
-`COC_RECOVERY_SCHEDULE_ENABLED=true` (reserva de 24 h y una solicitud como
-máximo por ejecución).
+`COC_RECOVERY_SCHEDULE_ENABLED=true`. Cada lote procesa hasta
+`COC_RECOVERY_MAX_CLANS` (50 por defecto), con un presupuesto global de
+`COC_RECOVERY_MAX_REQUESTS` (3000 por defecto) y los límites de reintentos
+de cada solicitud. Las solicitudes que no llegan a consultarse conservan
+sus intentos.
 
 Las ejecuciones programadas pueden sufrir retrasos.
 La recuperación operacional permite continuar un ciclo
