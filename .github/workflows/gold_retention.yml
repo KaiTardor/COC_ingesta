@@ -63,7 +63,7 @@ jobs:
               echo 'PRO Gold retention has not been approved.'
               exit 0
             fi
-          elif [[ "$TARGET" == PRO && "$PRO_ENABLED" != true ]]; then
+          elif [[ "$TARGET" == PRO && "$EXECUTE_GOLD" == true && "$PRO_ENABLED" != true ]]; then
             echo 'PRO Gold retention has not been approved.'
             exit 1
           fi
