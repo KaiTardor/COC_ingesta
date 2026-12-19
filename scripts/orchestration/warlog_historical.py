@@ -16,7 +16,7 @@ from scripts.export.exportar_warlog_incremental import (
 from scripts.extraction.buscar_guerras_normales import collect_automatic
 from scripts.orchestration import normal_wars_daily
 from scripts.orchestration.pipeline_state import pending_runs, validate_season
-from scripts.orchestration.run_context import load_context
+from scripts.orchestration.run_context import load_context, save_context
 from scripts.tracking.gestionar_tracking import cwl_tracked_clans
 
 
@@ -221,6 +221,16 @@ def finalize_recovery_batch(context, *, interrupted=False):
             status, last_month = classify_captures(root, request["months"], tag)
         outcomes.append((request["request_id"], status, last_month, tag in attempted))
     finalize_batch_requests(context["run_id"], outcomes)
+
+
+def settle_recovery(context):
+    """Settle the batch once, after Bronze and before the Gold build."""
+    if "recovery_requests" not in context or context.get("recovery_settled"):
+        return False
+    finalize_recovery_batch(context)
+    context["recovery_settled"] = True
+    save_context(context)
+    return True
 
 
 def prepare_recovery(args, result):

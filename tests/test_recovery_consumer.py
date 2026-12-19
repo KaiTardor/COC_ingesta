@@ -261,6 +261,27 @@ class TestRecoveryBatch(unittest.TestCase):
         self.assertEqual(context["api_usage"]["requests"], 3)
 
 
+class TestSettleBeforeDbt(unittest.TestCase):
+    def test_settles_once_after_bronze_and_before_the_gold_build(self):
+        context = {"run_id": "batch", "recovery_requests": [dict(ROW, months=["2026-09", "2026-10"])],
+                   "capture_root": "root", "recovery_attempted": [ROW["clan_tag"]]}
+        with patch("scripts.tracking.recovery_requests.classify_captures",
+                   return_value=("recovered", "2026-10")) as classify, \
+                patch("scripts.tracking.recovery_requests.finalize_batch_requests") as settle, \
+                patch.object(warlog_historical, "save_context") as save:
+            self.assertTrue(warlog_historical.settle_recovery(context))
+            self.assertFalse(warlog_historical.settle_recovery(context))
+        classify.assert_called_once()
+        settle.assert_called_once()
+        save.assert_called_once()
+        self.assertTrue(context["recovery_settled"])
+
+    def test_ordinary_runs_are_not_touched(self):
+        with patch("scripts.tracking.recovery_requests.finalize_batch_requests") as settle:
+            self.assertFalse(warlog_historical.settle_recovery({"run_id": "ordinary"}))
+        settle.assert_not_called()
+
+
 class TestOrdinaryPreparePreemptsHistorical(unittest.TestCase):
     def test_batch_with_reserved_export_is_not_preempted(self):
         run = {"run_id": "batch", "pipeline": "warlog", "stage": "EXTRACTED",

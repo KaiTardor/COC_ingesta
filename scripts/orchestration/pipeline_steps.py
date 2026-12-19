@@ -49,6 +49,7 @@ from scripts.orchestration.pipeline_jobs import (
 from scripts.orchestration.normal_wars_daily import sync_tracking
 from scripts.orchestration.warlog_historical import (
     finalize_recovery_batch,
+    settle_recovery,
     prepare_historical,
     prepare_recovery,
 )
@@ -608,6 +609,9 @@ def process_step(args):
             )
 
         elif action == "dbt":
+            # Bronze ya confirmó la carga: fija los estados antes de que dbt
+            # construya los modelos Gold que exporta el mismo snapshot.
+            settle_recovery(context)
             dbt(
                 run,
                 retry_failed=args.retry_failed,
