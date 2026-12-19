@@ -1,0 +1,49 @@
+name: COC CWL Archive Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: Temporada exacta (YYYY-MM)
+        type: string
+        default: "2026-05"
+        required: true
+      max_clans:
+        description: Máximo de clanes activos por prioridad (0 para todos)
+        type: number
+        default: 5
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coc-cwl-archive-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    environment: PRO
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SEASON: ${{ inputs.season }}
+      MAX_CLANS: ${{ inputs.max_clans }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      COC_DATABRICKS_CATALOG: ${{ vars.COC_DATABRICKS_CATALOG }}
+      COC_DATABRICKS_WAREHOUSE_ID: ${{ secrets.COC_DATABRICKS_WAREHOUSE_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - name: Consultar el archivo para los clanes activos de producción
+        shell: bash
+        run: |
+          test "$COC_DATABRICKS_CATALOG" = "pro_coc"
+          python -m scripts.orchestration.cwl_archive_probe \
+            --season "$SEASON" --limit "$MAX_CLANS" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
