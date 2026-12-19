@@ -118,6 +118,27 @@ class GoldRetentionTest(unittest.TestCase):
         entries.pop(0)
         self.assertFalse(self.retention.valid_snapshot(IDS[0]))
 
+    def _valid_snapshot_fixture(self, retention, catalog, table_names):
+        parquet = b"a" * 40
+        tables = {name: {"file": f"{name}.parquet", "size_bytes": 40, "rows": 1,
+                         "delta_version": 1, "sha256": hashlib.sha256(parquet).hexdigest()}
+                  for name in table_names}
+        manifest = {"snapshot_id": IDS[0], "catalog": catalog, "schema": "gold", "format_version": 1,
+                    "created_at_utc": "2026-12-01T01:02:03+00:00",
+                    "tables": tables, "total_rows": len(tables), "total_bytes": 40 * len(tables)}
+        self.client.files.download.side_effect = lambda path: SimpleNamespace(
+            contents=io.BytesIO(json.dumps(manifest).encode() if path.endswith(".json") else parquet))
+        entries = [SimpleNamespace(name=metadata["file"], file_size=40, is_directory=False, last_modified=1)
+                   for metadata in tables.values()]
+        entries.append(SimpleNamespace(name="manifest.json", file_size=600, is_directory=False, last_modified=1))
+        self.client.files.list_directory_contents.return_value = entries
+        return self.assertTrue(retention.valid_snapshot(IDS[0]))
+
+    def test_pro_accepts_thirteen_and_fifteen_table_snapshots(self):
+        pro = gold.GoldRetention(self.client, "PRO", "pro_coc", 1, {})
+        self._valid_snapshot_fixture(pro, "pro_coc", gold.TABLES)
+        self._valid_snapshot_fixture(pro, "pro_coc", gold.DEV_TABLES)
+
 
 class WebReferencesTest(unittest.TestCase):
     def test_explicit_worker_history_and_legacy_mapping(self):

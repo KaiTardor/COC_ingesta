@@ -273,7 +273,7 @@ async function approve(db, env, id) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const inbox = env.COC_ACTIVATION_CATALOG === "dev_coc" && env.REQUESTS_DB;
+    const inbox = env.REQUESTS_DB && (env.COC_ACTIVATION_CATALOG === "dev_coc" || env.COC_ACTIVATION_CATALOG === "pro_coc");
     if (inbox && url.pathname === "/request") {
       if (!env.PUBLIC_SITE_ORIGIN || request.headers.get("Origin") !== env.PUBLIC_SITE_ORIGIN) {
         return json({ error: "forbidden" }, 403);
@@ -331,7 +331,7 @@ export default {
     return json({ error: "not_found" }, 404);
   },
   async scheduled(_event, env) {
-    if (env.COC_ACTIVATION_CATALOG !== "dev_coc" || !env.REQUESTS_DB) return;
+    if (!env.REQUESTS_DB || (env.COC_ACTIVATION_CATALOG !== "dev_coc" && env.COC_ACTIVATION_CATALOG !== "pro_coc")) return;
     await env.REQUESTS_DB.batch([
       env.REQUESTS_DB.prepare(`UPDATE public_requests SET ip_hash = NULL
         WHERE ip_hash IS NOT NULL AND created_at <= datetime('now', '-1 hour')`),
