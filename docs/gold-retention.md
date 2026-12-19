@@ -49,8 +49,8 @@ El cron `45 6 * * 0` ejecuta dos jobs de Gold: `gold` en `DEV` (si
 `COC_GOLD_RETENTION_PRO_ENABLED=true`). El de PRO se omite sin fallar mientras
 su variable no esté activada. Ambos usan `.github/workflows/gold_retention.yml`
 con la misma lógica y sus propias variables de entorno, y no cambian los
-horarios de ingesta. La retención manual en PRO exige la misma aprobación
-`COC_GOLD_RETENTION_PRO_ENABLED=true`.
+horarios de ingesta. El dry-run manual en PRO no requiere aprobación; aplicar
+borrados en PRO (`execute=true`) exige `COC_GOLD_RETENTION_PRO_ENABLED=true`.
 
 Configuración del entorno `PRO` para habilitarla más adelante:
 `COC_GOLD_CLOUDFLARE_ACCOUNT_ID`, el secreto `COC_GOLD_CLOUDFLARE_READ_TOKEN`,
