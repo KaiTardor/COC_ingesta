@@ -64,7 +64,7 @@ from scripts.orchestration.recuperar_pipeline import (
 
 
 def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_retries=2,
-                run_id=None, deadline_hours=72):
+                run_id=None, deadline_hours=72, recovery_requests=None):
     run_id = run_id or str(uuid4())
 
     capture_root = (
@@ -80,6 +80,7 @@ def start_cycle(months, clans, *, historical=False, api_budget=None, max_429_ret
         historical=historical,
         api_budget=api_budget,
         max_429_retries=max_429_retries,
+        **({"recovery_requests": recovery_requests} if recovery_requests is not None else {}),
     )
 
     deadline_at = None
@@ -162,6 +163,8 @@ def extract_cycle(context):
     root = resolve_data_path(
         context["capture_root"]
     )
+    if "recovery_requests" in context:
+        return extract_recovery_batch(context, root)
 
     months = context["seasons"]
     clans = context["clans"]
@@ -232,6 +235,47 @@ def extract_cycle(context):
     return len(clans)
 
 
+def extract_recovery_batch(context, root):
+    from datetime import datetime, timedelta
+    from scripts.common.calendar import utc_now
+
+    root.mkdir(parents=True, exist_ok=True)
+    usage = RequestUsage.from_dict(context["api_usage"])
+    deadline = datetime.fromisoformat(context["created_at"]) + timedelta(minutes=45)
+    attempted = context["recovery_attempted"]
+    token = None
+    for request in context["recovery_requests"]:
+        tag = request["clan_tag"]
+        if tag in attempted:
+            continue
+        limit = min(usage.limit - usage.requests, int(request["max_requests"]))
+        retries = min(usage.max_429_retries - usage.retries_429, int(request["max_429_retries"]))
+        if usage.requests >= usage.limit or retries < 0 or utc_now() >= deadline:
+            break
+        if limit <= 0:
+            continue
+
+        if token is None:
+            token = get_token(interactive=False)
+        # Reserve before calling the API. A crashed runner cannot spend the
+        # same reservation again, even if its capture files were lost.
+        attempted.append(tag)
+        usage.requests += limit
+        previous_retries = usage.retries_429
+        usage.retries_429 = usage.max_429_retries + 1
+        context["api_usage"] = usage.as_dict()
+        save_context(context)
+        clan_usage = RequestUsage(limit=limit, max_429_retries=retries,
+                                  deadline_at=deadline.timestamp())
+        with request_budget(clan_usage):
+            collect_automatic(root, request["months"], [tag], token)
+        usage.requests -= limit - clan_usage.requests
+        usage.retries_429 = previous_retries + clan_usage.retries_429
+        context["api_usage"] = usage.as_dict()
+        save_context(context)
+    return len(attempted)
+
+
 def export_cycle(context):
     run_id = context["run_id"]
 
@@ -258,7 +302,7 @@ def export_cycle(context):
             directory = root / month
 
             if not (directory / "manifest.json").is_file():
-                if context["clans"]:
+                if context["clans"] and "recovery_requests" not in context:
                     raise RuntimeError(
                         f"No hay capturas de {month}"
                     )
@@ -420,6 +464,11 @@ def process_cycle(
 
             if not context.get("historical") and get_batches(run_id):
                 sync_tracking()
+
+            if "recovery_requests" in context:
+                from scripts.orchestration.warlog_historical import finalize_recovery_batch
+
+                finalize_recovery_batch(context)
 
             advance_run(
                 run_id,

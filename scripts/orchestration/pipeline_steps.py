@@ -48,6 +48,9 @@ from scripts.orchestration.pipeline_jobs import (
 
 from scripts.orchestration.normal_wars_daily import sync_tracking
 from scripts.orchestration.warlog_historical import (
+    finalize_recovery_batch,
+    reopen_recovery,
+    settle_recovery,
     prepare_historical,
     prepare_recovery,
 )
@@ -147,6 +150,14 @@ def prepare(args):
 
         from scripts.common.calendar import utc_now
 
+        if run.get("pipeline") == "warlog":
+            context = load_context(run["run_id"])
+            if "recovery_requests" in context and (
+                run["stage"] not in {"STARTED", "EXTRACTED"} or context["reserved_batches"]
+            ):
+                return result(run["run_id"], "prepare")
+        else:
+            context = {}
         deadline = run.get("deadline_at")
 
         if deadline is not None and utc_now().isoformat() >= deadline:
@@ -163,6 +174,8 @@ def prepare(args):
                 "DEADLINE",
                 "La fecha límite del ciclo se ha excedido",
             )
+            if "recovery_requests" in context:
+                finalize_recovery_batch(context, interrupted=True)
             runs = pending_runs()
 
             if not runs:
@@ -184,8 +197,6 @@ def prepare(args):
         # ordinaria: si aún está en una etapa descartable, se libera el
         # hueco y la solicitud vuelve a la cola.
         if run.get("pipeline") == "warlog" and run.get("stage") in {"STARTED", "EXTRACTED"}:
-            context = load_context(run["run_id"])
-
             if context.get("historical"):
                 print(
                     "Ciclo de recuperación pendiente liberado para "
@@ -202,10 +213,11 @@ def prepare(args):
                 try:
                     from scripts.tracking.recovery_requests import finalize_run_request
 
-                    finalize_run_request(
-                        run["run_id"],
-                        "temporary_failure",
-                    )
+                    if "recovery_requests" in context:
+                        if not reopen_recovery(context):
+                            finalize_recovery_batch(context, interrupted=True)
+                    else:
+                        finalize_run_request(run["run_id"], "temporary_failure")
                 except Exception as error:
                     print("Aviso: no se pudo liberar la solicitud:", error)
 
@@ -273,7 +285,7 @@ def extract(run, context):
     if remote_enabled():
 
         if restore_capture(context):
-            count = len(context["clans"])
+            count = len(context.get("recovery_attempted", context["clans"]))
 
         else:
 
@@ -435,6 +447,9 @@ def finalize(run, context):
 
         confirm_season(context)
 
+    if flow == "warlog" and "recovery_requests" in context:
+        finalize_recovery_batch(context)
+
     advance_run(
         run_id,
         "COMPLETED",
@@ -448,6 +463,7 @@ def finalize(run, context):
         and context.get("historical")
         and context.get("clans")
         and context.get("capture_root")
+        and "recovery_requests" not in context
     ):
         try:
             from scripts.orchestration.run_context import resolve_data_path
@@ -517,12 +533,15 @@ def process_step(args):
         )
 
     context = checked_context(run)
+    batch_recovery = "recovery_requests" in context
+    durable_export = run["stage"] not in {"STARTED", "EXTRACTED"} or bool(context.get("reserved_batches"))
 
     from scripts.common.calendar import utc_now
 
     if (
         run.get("deadline_at") is not None
         and utc_now().isoformat() >= run["deadline_at"]
+        and not (batch_recovery and durable_export)
     ):
         if run.get("stage") not in {"STARTED", "EXTRACTED"}:
             raise RuntimeError(
@@ -537,6 +556,9 @@ def process_step(args):
             "DEADLINE",
             "La fecha límite del ciclo se ha excedido",
         )
+        if "recovery_requests" in context:
+            if not reopen_recovery(context):
+                finalize_recovery_batch(context, interrupted=True)
         raise RuntimeError(
             "El ciclo ha expirado"
         )
@@ -545,11 +567,16 @@ def process_step(args):
         resumed = attempt_run(run_id)
 
         if resumed is None:
+            if batch_recovery and durable_export:
+                raise RuntimeError("La recuperación alcanzó el límite de reintentos; conserva sus lotes para reparación.")
             expire_run(
                 run_id,
                 "ATTEMPTS",
                 "El ciclo alcanzó su máximo de intentos",
             )
+            if "recovery_requests" in context:
+                if not reopen_recovery(context):
+                    finalize_recovery_batch(context, interrupted=True)
             raise RuntimeError(
                 "El ciclo alcanzó su máximo de intentos"
             )
@@ -586,6 +613,9 @@ def process_step(args):
             )
 
         elif action == "dbt":
+            # Bronze ya confirmó la carga: fija los estados antes de que dbt
+            # construya los modelos Gold que exporta el mismo snapshot.
+            settle_recovery(context)
             dbt(
                 run,
                 retry_failed=args.retry_failed,
@@ -595,6 +625,13 @@ def process_step(args):
             finalize(run, context)
 
     except Exception as error:
+
+        # dbt o la exportación Gold no terminaron: el asentamiento previo
+        # no puede dejar solicitudes cerradas sin snapshot.
+        try:
+            reopen_recovery(context)
+        except Exception:
+            traceback.print_exc()
 
         try:
             fail_run(

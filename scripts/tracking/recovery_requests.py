@@ -129,7 +129,7 @@ CLAIM_COLUMNS = (
 MAX_REQUEST_ATTEMPTS = 3
 
 
-def claim_sql(limit, run_id, claim_expires_at):
+def claim_sql(limit, run_id, claim_expires_at, *, charge_attempt=True):
     """Reclama hasta limit solicitudes QUEUED en una sola sentencia.
 
     El UPDATE exterior repite la condición request_status = 'QUEUED',
@@ -138,21 +138,22 @@ def claim_sql(limit, run_id, claim_expires_at):
     reintentarse).
     """
 
+    attempt = """attempt_count = coalesce(attempt_count, 0) + 1,
+        last_attempt_at = current_timestamp(),""" if charge_attempt else ""
     return f"""
     UPDATE {TABLE}
     SET request_status = 'RUNNING',
         recovery_status = 'in_progress',
         run_id = '{run_id}',
         claim_expires_at = '{claim_expires_at}',
-        attempt_count = coalesce(attempt_count, 0) + 1,
-        last_attempt_at = current_timestamp(),
+        {attempt}
         updated_at = current_timestamp()
     WHERE request_id IN (
         SELECT request_id
         FROM {TABLE}
         WHERE request_status = 'QUEUED'
           AND (not_before_at IS NULL OR not_before_at <= current_timestamp())
-        ORDER BY priority, request_id
+         ORDER BY priority, created_at, request_id
         LIMIT {int(limit)}
     )
       AND request_status = 'QUEUED'
@@ -165,11 +166,11 @@ def claimed_rows_sql(run_id):
     FROM {TABLE}
     WHERE run_id = '{run_id}'
       AND request_status = 'RUNNING'
-    ORDER BY priority, request_id
+    ORDER BY priority, created_at, request_id
     """
 
 
-def claim_requests(limit=1, run_id=None, claim_expires_at=None):
+def claim_requests(limit=1, run_id=None, claim_expires_at=None, *, charge_attempt=True):
     """Ejecuta la reclamación y devuelve las filas reclamadas."""
 
     if not run_id or not claim_expires_at:
@@ -177,7 +178,7 @@ def claim_requests(limit=1, run_id=None, claim_expires_at=None):
 
     from scripts.common.databricks import execute_sql
 
-    execute_sql(claim_sql(limit, run_id, claim_expires_at))
+    execute_sql(claim_sql(limit, run_id, claim_expires_at, charge_attempt=charge_attempt))
 
     rows = execute_sql(claimed_rows_sql(run_id))
 
@@ -361,6 +362,89 @@ def release_expired_requests():
     execute_sql(release_expired_requests_sql())
 
 
+def reopen_settled_requests_sql(request_ids):
+    """Undo a pre-build settlement when the run does not complete.
+
+    The requests were marked before dbt so the status models and the wars
+    share the snapshot. If dbt or the Gold export then fails, DONE would
+    claim data that was never exported, so they return to the queue with
+    their attempts preserved.
+    """
+
+    from scripts.orchestration.pipeline_state import literal
+
+    if not request_ids:
+        return None
+
+    values = ", ".join(literal(request_id) for request_id in request_ids)
+
+    return f"""
+    UPDATE {TABLE}
+    SET request_status = CASE
+            WHEN coalesce(attempt_count, 0) >= {MAX_REQUEST_ATTEMPTS}
+                THEN 'EXPIRED'
+            ELSE 'QUEUED'
+        END,
+        recovery_status = 'temporary_failure',
+        run_id = null,
+        claim_expires_at = null,
+        updated_at = current_timestamp()
+    WHERE request_id IN ({values})
+      AND request_status = 'DONE'
+    """
+
+
+def reopen_settled_requests(request_ids):
+    from scripts.common.databricks import execute_sql
+
+    sql = reopen_settled_requests_sql(request_ids)
+
+    if sql is not None:
+        execute_sql(sql)
+
+
+def reconcile_orphaned_settled_requests_sql(stale_hours=2):
+    """Reopen requests settled by a run that never completed the snapshot.
+
+    Covers abrupt runner termination: the process died after settle_recovery
+    (requests marked DONE) but before the failure handler could reopen them.
+    Only touches runs that are definitively failed/expired, or RUNNING rows
+    stale long enough that no active runner can still be finishing the export.
+    """
+
+    return f"""
+    UPDATE {TABLE}
+    SET request_status = CASE
+            WHEN coalesce(attempt_count, 0) >= {MAX_REQUEST_ATTEMPTS}
+                THEN 'EXPIRED'
+            ELSE 'QUEUED'
+        END,
+        recovery_status = 'temporary_failure',
+        run_id = null,
+        claim_expires_at = null,
+        updated_at = current_timestamp()
+    WHERE request_status = 'DONE'
+      AND run_id IS NOT NULL
+      AND (
+        run_id IN (
+            SELECT run_id FROM {CATALOG}.control.pipeline_runs
+            WHERE status IN ('FAILED', 'EXPIRED')
+        )
+        OR run_id IN (
+            SELECT run_id FROM {CATALOG}.control.pipeline_runs
+            WHERE status = 'RUNNING'
+              AND updated_at < current_timestamp() - INTERVAL {int(stale_hours)} HOURS
+        )
+      )
+    """
+
+
+def reconcile_orphaned_settled_requests(stale_hours=2):
+    from scripts.common.databricks import execute_sql
+
+    execute_sql(reconcile_orphaned_settled_requests_sql(stale_hours=stale_hours))
+
+
 def reopen_request_sql(clan_tag):
     """SQL para reabrir una solicitud DONE/EXPIRED (el clan puede volver
     a pedir recuperación). Conserva last_recovered_month; los meses
@@ -394,6 +478,8 @@ def recovery_due(interval_hours=24):
 
     if not queued or int(queued[0][0]) == 0:
         return False
+    if not interval_hours:
+        return True
 
     recent = execute_sql(f"""
         SELECT count(*)
@@ -452,6 +538,44 @@ def finalize_run_request(run_id, recovery_status, last_recovered_month=None):
     return final_status
 
 
+def finalize_batch_requests(run_id, outcomes):
+    """Settle a batch atomically; replay cannot charge attempts twice."""
+    from scripts.common.databricks import execute_sql
+    from scripts.orchestration.pipeline_state import literal
+
+    rows = ",\n".join(
+        f"({literal(request_id)}, {literal(status)}, "
+        f"{literal(month) if month else 'CAST(NULL AS STRING)'}, {int(attempted)})"
+        for request_id, status, month, attempted in outcomes
+    )
+    if not rows:
+        return
+    execute_sql(f"""
+        MERGE INTO {TABLE} t
+        USING (SELECT * FROM VALUES {rows}
+               AS outcome(request_id, recovery_status, last_month, attempted)) s
+        ON t.request_id = s.request_id AND t.run_id = {literal(run_id)}
+           AND t.request_status = 'RUNNING'
+        WHEN MATCHED THEN UPDATE SET
+            t.request_status = CASE
+                WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN 'DONE'
+                WHEN s.attempted = 1 AND t.attempt_count + 1 >= {MAX_REQUEST_ATTEMPTS} THEN 'EXPIRED'
+                ELSE 'QUEUED'
+            END,
+            t.recovery_status = s.recovery_status,
+            t.attempt_count = t.attempt_count + s.attempted,
+            t.last_attempt_at = CASE WHEN s.attempted = 1 THEN current_timestamp() ELSE t.last_attempt_at END,
+            t.last_recovered_month = coalesce(s.last_month, t.last_recovered_month),
+            t.run_id = CASE
+                WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN t.run_id
+                WHEN s.attempted = 1 AND t.attempt_count + 1 >= {MAX_REQUEST_ATTEMPTS} THEN t.run_id
+                ELSE NULL
+            END,
+            t.claim_expires_at = NULL,
+            t.updated_at = current_timestamp()
+    """)
+
+
 def classify_captures(root, months, clan_tag):
     """Clasifica la cobertura de un clan a partir de las capturas del run.
 
@@ -507,7 +631,11 @@ def classify_captures(root, months, clan_tag):
         else:
             incomplete.append(month)
 
-    last_ok = max(ok) if ok else None
+    last_ok = None
+    for month in months:
+        if month not in ok:
+            break
+        last_ok = month
 
     if failed:
         return "temporary_failure", last_ok
