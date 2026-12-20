@@ -300,6 +300,7 @@ def prepare_recovery(args, result):
 
     if not recovery_due(
         interval_hours=getattr(args, "recovery_interval_hours", 0),
+        kinds=("warlog",),
     ):
         return {
             "action": "prepare",
