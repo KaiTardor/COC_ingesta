@@ -92,11 +92,33 @@ class TestCwlRecoveryExportRegistration(unittest.TestCase):
                           side_effect=lambda *a, **k: contextlib.nullcontext()), \
                     patch("scripts.orchestration.pipeline_state.register_batch",
                           side_effect=lambda run_id, folder: registered.append((run_id, folder))), \
+                    patch("scripts.orchestration.pipeline_state.get_batches", return_value=[{"season": "2026-10", "batch": "lote_001"}]), \
                     patch("scripts.orchestration.cwl_recovery.resolve_data_path", return_value=root):
                 cwl_recovery.export_cycle(ctx)
 
             export.assert_called_once()
             self.assertEqual(registered, [("run", "/tmp/lote")])
+
+    def test_exported_captures_without_a_batch_fail_the_run(self):
+        import contextlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "2026-10").mkdir()
+            (root / "2026-10" / "manifest.json").write_text("{}")
+            ctx = context(capture_root=directory)
+            with patch("scripts.export.export_cwl.export", return_value="/tmp/lote"), \
+                    patch("scripts.batches.ingestar_lote.single_runner",
+                          side_effect=lambda: contextlib.nullcontext()), \
+                    patch("scripts.common.files.lock_root",
+                          side_effect=lambda *a, **k: contextlib.nullcontext()), \
+                    patch("scripts.orchestration.pipeline_state.register_batch"), \
+                    patch("scripts.orchestration.pipeline_state.get_batches", return_value=[]), \
+                    patch("scripts.orchestration.cwl_recovery.resolve_data_path", return_value=root):
+                with self.assertRaises(RuntimeError) as error:
+                    cwl_recovery.export_cycle(ctx)
+            self.assertIn("ningún lote registrado", str(error.exception))
 
 
 if __name__ == "__main__":

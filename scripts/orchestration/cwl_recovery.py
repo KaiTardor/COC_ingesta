@@ -157,19 +157,25 @@ def export_cycle(context):
 
     from scripts.orchestration.pipeline_state import register_batch
 
+    captured = [
+        season for season in context["seasons"]
+        if (root / season / "manifest.json").is_file()
+    ]
     with single_runner():
-        for season in context["seasons"]:
+        for season in captured:
             season_root = root / season
-            if not (season_root / "manifest.json").is_file():
-                continue
             with lock_root(season_root):
-                try:
-                    folder = export(season_root, run_id=run_id)
-                except ValueError as error:
-                    print(f"Temporada CWL omitida {season}: {error}")
-                    continue
+                folder = export(season_root, run_id=run_id)
             if folder is not None:
                 register_batch(run_id, folder)
+
+    from scripts.orchestration.pipeline_state import get_batches
+
+    if captured and not get_batches(run_id):
+        raise RuntimeError(
+            "Hay capturas CWL exportadas pero ningún lote registrado; "
+            "no se puede confirmar la recuperación sin carga en Bronze"
+        )
     return None
 
 
