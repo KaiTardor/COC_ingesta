@@ -3,6 +3,7 @@
 """Activa o reactiva el seguimiento de clanes."""
 
 import argparse
+import os
 import re
 from datetime import timezone
 from pathlib import Path
@@ -187,7 +188,13 @@ def load_tags(tags=None, seeds=None):
     return normalized
 
 
-def activate_clans(tags, manual=False, execute=False):
+def cwl_recovery_enabled():
+    return os.getenv("COC_CWL_RECOVERY_ENABLED", "false").strip().lower() == "true"
+
+
+def activate_clans(tags, manual=False, execute=False, recovery="both"):
+    if recovery not in {"both", "normal", "cwl"}:
+        raise ValueError("Modalidad de recuperación no válida")
     if isinstance(tags, str):
         tags = [tags]
 
@@ -216,13 +223,23 @@ def activate_clans(tags, manual=False, execute=False):
         )
         return
 
-    result = execute_sql(statement)
+    if recovery != "cwl":
+        result = execute_sql(statement)
 
-    print("Resultado MERGE:", result)
+        print("Resultado MERGE:", result)
+    else:
+        print("Solo recuperación CWL: el seguimiento no se modifica.")
 
     from scripts.tracking.recovery_requests import register_requests
 
-    register_requests(tags)
+    if recovery in {"both", "normal"}:
+        register_requests(tags)
+
+    if recovery in {"both", "cwl"}:
+        if cwl_recovery_enabled():
+            register_requests(tags, kind="cwl")
+        else:
+            print("Aviso: recuperación CWL deshabilitada (COC_CWL_RECOVERY_ENABLED)")
 
 
 def activate_clan(tag, manual=False, execute=False):
@@ -263,6 +280,13 @@ def main():
         action="store_true",
     )
 
+    parser.add_argument(
+        "--recovery",
+        choices=["both", "normal", "cwl"],
+        default="both",
+        help="Modalidad de recuperación a registrar",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -272,6 +296,7 @@ def main():
             tags,
             manual=args.manual,
             execute=args.execute,
+            recovery=args.recovery,
         )
 
     except Exception as error:

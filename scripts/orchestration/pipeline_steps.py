@@ -136,6 +136,10 @@ def prepare(args):
         return prepare_historical(args, result)
 
     if args.mode == "recovery":
+        if args.flow == "cwl":
+            from scripts.orchestration.cwl_recovery import prepare_recovery as prepare_cwl_recovery
+
+            return prepare_cwl_recovery(args, result)
         return prepare_recovery(args, result)
 
     runs = pending_runs()
@@ -333,7 +337,12 @@ def export(run, context):
 
         restore_batches(context)
 
-    FLOWS[run["pipeline"]].export_cycle(context)
+    if run["pipeline"] == "cwl" and context.get("cwl_recovery_requests"):
+        from scripts.orchestration import cwl_recovery
+
+        cwl_recovery.export_cycle(context)
+    else:
+        FLOWS[run["pipeline"]].export_cycle(context)
 
     advance_run(
         run["run_id"],
@@ -439,7 +448,11 @@ def finalize(run, context):
     if not context.get("historical") and get_batches(run_id):
         sync_tracking()
 
-    if remote_enabled() and flow == "cwl":
+    if (
+        remote_enabled()
+        and flow == "cwl"
+        and not context.get("cwl_recovery_requests")
+    ):
 
         from scripts.common.remote_cwl import (
             confirm_season,
@@ -447,7 +460,11 @@ def finalize(run, context):
 
         confirm_season(context)
 
-    if flow == "warlog" and "recovery_requests" in context:
+    if (
+        flow == "warlog" and "recovery_requests" in context
+    ) or (
+        flow == "cwl" and context.get("cwl_recovery_requests")
+    ):
         finalize_recovery_batch(context)
 
     advance_run(
@@ -732,8 +749,8 @@ def main():
             if args.flow != "warlog" or not args.historical_month:
                 parser.error("El histórico requiere --flow warlog y --historical-month")
         elif args.mode == "recovery":
-            if args.flow != "warlog":
-                parser.error("La recuperación requiere --flow warlog")
+            if args.flow not in {"warlog", "cwl"}:
+                parser.error("La recuperación requiere --flow warlog o cwl")
         elif args.historical_month or args.historical_end_month or args.dry_run:
             parser.error("La consulta histórica requiere --mode historical")
 

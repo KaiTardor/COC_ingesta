@@ -372,7 +372,7 @@ class TestSettlementRollback(unittest.TestCase):
 
         sql = captured["sql"]
         # The settled DONE row must keep its run_id so an interrupted run can be reconciled.
-        self.assertIn("WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN t.run_id", sql)
+        self.assertIn("WHEN s.recovery_status IN ('recovered', 'inaccessible', 'unavailable') THEN t.run_id", sql)
         # Only QUEUED retries release the run_id.
         self.assertIn("ELSE NULL", sql)
 

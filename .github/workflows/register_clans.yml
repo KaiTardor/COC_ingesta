@@ -23,6 +23,16 @@ on:
         default: false
         required: true
 
+      recovery:
+        description: Recovery modality to register (CWL requires COC_CWL_RECOVERY_ENABLED)
+        type: choice
+        options:
+          - both
+          - normal
+          - cwl
+        default: both
+        required: true
+
 permissions:
   contents: read
 
@@ -49,6 +59,8 @@ jobs:
       TARGET_ENV: ${{ inputs.environment }}
       CLAN_TAGS: ${{ inputs.clan_tags }}
       APPLY_CHANGES: ${{ inputs.execute }}
+      RECOVERY_MODE: ${{ inputs.recovery }}
+      COC_CWL_RECOVERY_ENABLED: ${{ vars.COC_CWL_RECOVERY_ENABLED || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -99,5 +111,7 @@ jobs:
           if [[ "$APPLY_CHANGES" == "true" ]]; then
             args+=(--execute)
           fi
+
+          args+=(--recovery "$RECOVERY_MODE")
 
           python -m scripts.tracking.activar_clan "${args[@]}"
