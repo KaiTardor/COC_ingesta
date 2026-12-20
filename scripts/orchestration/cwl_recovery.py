@@ -154,6 +154,9 @@ def export_cycle(context):
 
     run_id = context["run_id"]
     root = resolve_data_path(context["capture_root"])
+
+    from scripts.orchestration.pipeline_state import register_batch
+
     with single_runner():
         for season in context["seasons"]:
             season_root = root / season
@@ -161,9 +164,12 @@ def export_cycle(context):
                 continue
             with lock_root(season_root):
                 try:
-                    export(season_root, run_id=run_id)
+                    folder = export(season_root, run_id=run_id)
                 except ValueError as error:
                     print(f"Temporada CWL omitida {season}: {error}")
+                    continue
+            if folder is not None:
+                register_batch(run_id, folder)
     return None
 
 

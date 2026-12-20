@@ -1,5 +1,7 @@
 import unittest
 
+from pathlib import Path
+
 from unittest.mock import patch
 
 from scripts.orchestration import cwl_recovery
@@ -70,6 +72,31 @@ class TestCwlRecoveryClassification(unittest.TestCase):
     def test_not_attempted_keeps_pending_without_charging(self):
         ctx = context(cwl_attempted=[])
         self.assertEqual(self.classify(ctx), [("ccwl-2RQJJRYLU", "pending", None, False)])
+
+
+class TestCwlRecoveryExportRegistration(unittest.TestCase):
+    def test_exported_batches_are_registered_with_the_run(self):
+        import contextlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "2026-10").mkdir()
+            (root / "2026-10" / "manifest.json").write_text("{}")
+            ctx = context(capture_root=directory)
+            registered = []
+            with patch("scripts.export.export_cwl.export", return_value="/tmp/lote") as export, \
+                    patch("scripts.batches.ingestar_lote.single_runner",
+                          side_effect=lambda: contextlib.nullcontext()), \
+                    patch("scripts.common.files.lock_root",
+                          side_effect=lambda *a, **k: contextlib.nullcontext()), \
+                    patch("scripts.orchestration.pipeline_state.register_batch",
+                          side_effect=lambda run_id, folder: registered.append((run_id, folder))), \
+                    patch("scripts.orchestration.cwl_recovery.resolve_data_path", return_value=root):
+                cwl_recovery.export_cycle(ctx)
+
+            export.assert_called_once()
+            self.assertEqual(registered, [("run", "/tmp/lote")])
 
 
 if __name__ == "__main__":
