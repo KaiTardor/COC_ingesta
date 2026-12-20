@@ -48,7 +48,8 @@ def main():
         clause = extended
     else:
         clause = str(found[1])
-    print("Constraint valid_run_status:", clause)
+    index = clause.find("valid_run_status")
+    print("Constraint valid_run_status:", clause[index:index + 120] if index >= 0 else clause)
     if "EXPIRED" in clause.upper():
         print("Resultado: correcta, incluye EXPIRED.")
     else:
