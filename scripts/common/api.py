@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from getpass import getpass
-from time import sleep
+from time import sleep, time
 from typing import Iterator
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -38,6 +38,7 @@ class RequestUsage:
     requests: int = 0
     retries_429: int = 0
     exhausted: bool = False
+    deadline_at: float | None = None
 
     def as_dict(self):
         return asdict(self)
@@ -50,6 +51,8 @@ class RequestUsage:
         return cls(**known)
 
     def check(self):
+        if self.deadline_at is not None and time() >= self.deadline_at:
+            raise RequestBudgetExceeded("Tiempo de extracción agotado")
         if self.limit is not None and self.requests >= self.limit:
             self.exhausted = True
             raise RequestBudgetExceeded(

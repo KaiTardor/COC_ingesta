@@ -95,6 +95,7 @@ def create_context(
     historical=False,
     api_budget=None,
     max_429_retries=2,
+    recovery_requests=None,
 ):
     if pipeline not in PIPELINES:
         raise ValueError("Pipeline no válido")
@@ -128,6 +129,9 @@ def create_context(
 
     if historical:
         context["historical"] = True
+    if recovery_requests is not None:
+        context["recovery_requests"] = recovery_requests
+        context["recovery_attempted"] = []
 
     if historical and (api_budget is not None or max_429_retries != 2):
         usage = RequestUsage(
