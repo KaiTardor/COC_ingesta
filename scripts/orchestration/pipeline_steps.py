@@ -87,6 +87,13 @@ REQUIREMENTS = {
 }
 
 
+def is_recovery(context):
+    return (
+        "recovery_requests" in context
+        or bool(context.get("cwl_recovery_requests"))
+    )
+
+
 def result(run_id, action, skipped=False):
     run = get_run(run_id)
     batches = get_batches(run_id)
@@ -154,9 +161,9 @@ def prepare(args):
 
         from scripts.common.calendar import utc_now
 
-        if run.get("pipeline") == "warlog":
+        if run.get("pipeline") in {"warlog", "cwl"}:
             context = load_context(run["run_id"])
-            if "recovery_requests" in context and (
+            if is_recovery(context) and (
                 run["stage"] not in {"STARTED", "EXTRACTED"} or context["reserved_batches"]
             ):
                 return result(run["run_id"], "prepare")
@@ -178,7 +185,7 @@ def prepare(args):
                 "DEADLINE",
                 "La fecha límite del ciclo se ha excedido",
             )
-            if "recovery_requests" in context:
+            if is_recovery(context):
                 finalize_recovery_batch(context, interrupted=True)
             runs = pending_runs()
 
@@ -217,7 +224,7 @@ def prepare(args):
                 try:
                     from scripts.tracking.recovery_requests import finalize_run_request
 
-                    if "recovery_requests" in context:
+                    if is_recovery(context):
                         if not reopen_recovery(context):
                             finalize_recovery_batch(context, interrupted=True)
                     else:
@@ -550,7 +557,7 @@ def process_step(args):
         )
 
     context = checked_context(run)
-    batch_recovery = "recovery_requests" in context
+    batch_recovery = is_recovery(context)
     durable_export = run["stage"] not in {"STARTED", "EXTRACTED"} or bool(context.get("reserved_batches"))
 
     from scripts.common.calendar import utc_now
@@ -573,7 +580,7 @@ def process_step(args):
             "DEADLINE",
             "La fecha límite del ciclo se ha excedido",
         )
-        if "recovery_requests" in context:
+        if is_recovery(context):
             if not reopen_recovery(context):
                 finalize_recovery_batch(context, interrupted=True)
         raise RuntimeError(
@@ -591,7 +598,7 @@ def process_step(args):
                 "ATTEMPTS",
                 "El ciclo alcanzó su máximo de intentos",
             )
-            if "recovery_requests" in context:
+            if is_recovery(context):
                 if not reopen_recovery(context):
                     finalize_recovery_batch(context, interrupted=True)
             raise RuntimeError(
