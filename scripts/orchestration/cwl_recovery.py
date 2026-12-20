@@ -111,7 +111,7 @@ def extract(context):
                     unavailable.setdefault(tag, {})[season] = "not_listed"
                     continue
                 expected[f"{tag}|{season}"] = clashk_cwl.expected_rounds(available[season])
-                if coverage.get((tag, season), 0) >= expected[(tag, season)]:
+                if coverage.get((tag, season), 0) >= expected[f"{tag}|{season}"]:
                     continue
                 if any(tag in clans for clans in groups.get(season, {}).values()):
                     continue
