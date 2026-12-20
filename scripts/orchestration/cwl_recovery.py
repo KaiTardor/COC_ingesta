@@ -110,7 +110,7 @@ def extract(context):
                 if season not in available:
                     unavailable.setdefault(tag, {})[season] = "not_listed"
                     continue
-                expected[(tag, season)] = clashk_cwl.expected_rounds(available[season])
+                expected[f"{tag}|{season}"] = clashk_cwl.expected_rounds(available[season])
                 if coverage.get((tag, season), 0) >= expected[(tag, season)]:
                     continue
                 if any(tag in clans for clans in groups.get(season, {}).values()):
@@ -219,7 +219,7 @@ def classify(context, *, interrupted=False):
 
         statuses = {}
         for season in request["months"]:
-            rounds = expected.get((tag, season)) or context.get("cwl_rounds", {}).get(season) or clashk_cwl.DEFAULT_ROUNDS
+            rounds = expected.get(f"{tag}|{season}") or context.get("cwl_rounds", {}).get(season) or clashk_cwl.DEFAULT_ROUNDS
             finished = max(coverage.get((tag, season), 0), finished_wars(context, tag, season))
             if season in unavailable.get(tag, {}):
                 statuses[season] = "unavailable"

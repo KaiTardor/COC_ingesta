@@ -21,7 +21,7 @@ def context(**overrides):
         "seasons": ["2026-10"],
         "cwl_recovery_requests": [dict(ROW)],
         "cwl_attempted": ["#2RQJJRYLU"],
-        "cwl_expected_rounds": {("#2RQJJRYLU", "2026-10"): 7},
+        "cwl_expected_rounds": {"#2RQJJRYLU|2026-10": 7},
         "created_at": "2026-12-20T00:00:00+00:00",
     }
     value.update(overrides)
