@@ -362,6 +362,47 @@ def release_expired_requests():
     execute_sql(release_expired_requests_sql())
 
 
+def reopen_settled_requests_sql(request_ids):
+    """Undo a pre-build settlement when the run does not complete.
+
+    The requests were marked before dbt so the status models and the wars
+    share the snapshot. If dbt or the Gold export then fails, DONE would
+    claim data that was never exported, so they return to the queue with
+    their attempts preserved.
+    """
+
+    from scripts.orchestration.pipeline_state import literal
+
+    if not request_ids:
+        return None
+
+    values = ", ".join(literal(request_id) for request_id in request_ids)
+
+    return f"""
+    UPDATE {TABLE}
+    SET request_status = CASE
+            WHEN coalesce(attempt_count, 0) >= {MAX_REQUEST_ATTEMPTS}
+                THEN 'EXPIRED'
+            ELSE 'QUEUED'
+        END,
+        recovery_status = 'temporary_failure',
+        run_id = null,
+        claim_expires_at = null,
+        updated_at = current_timestamp()
+    WHERE request_id IN ({values})
+      AND request_status = 'DONE'
+    """
+
+
+def reopen_settled_requests(request_ids):
+    from scripts.common.databricks import execute_sql
+
+    sql = reopen_settled_requests_sql(request_ids)
+
+    if sql is not None:
+        execute_sql(sql)
+
+
 def reopen_request_sql(clan_tag):
     """SQL para reabrir una solicitud DONE/EXPIRED (el clan puede volver
     a pedir recuperación). Conserva last_recovered_month; los meses

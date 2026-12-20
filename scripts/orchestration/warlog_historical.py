@@ -228,7 +228,25 @@ def settle_recovery(context):
     if "recovery_requests" not in context or context.get("recovery_settled"):
         return False
     finalize_recovery_batch(context)
+    attempted = set(context["recovery_attempted"])
     context["recovery_settled"] = True
+    context["recovery_settled_ids"] = sorted(
+        request["request_id"] for request in context["recovery_requests"]
+        if request["clan_tag"] in attempted
+    )
+    save_context(context)
+    return True
+
+
+def reopen_recovery(context):
+    """Undo the settlement when dbt or the Gold export did not complete."""
+    from scripts.tracking.recovery_requests import reopen_settled_requests
+
+    if not context.get("recovery_settled"):
+        return False
+    reopen_settled_requests(context.get("recovery_settled_ids") or [])
+    context["recovery_settled"] = False
+    context["recovery_settled_ids"] = []
     save_context(context)
     return True
 

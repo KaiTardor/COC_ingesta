@@ -49,6 +49,7 @@ from scripts.orchestration.pipeline_jobs import (
 from scripts.orchestration.normal_wars_daily import sync_tracking
 from scripts.orchestration.warlog_historical import (
     finalize_recovery_batch,
+    reopen_recovery,
     settle_recovery,
     prepare_historical,
     prepare_recovery,
@@ -213,7 +214,8 @@ def prepare(args):
                     from scripts.tracking.recovery_requests import finalize_run_request
 
                     if "recovery_requests" in context:
-                        finalize_recovery_batch(context, interrupted=True)
+                        if not reopen_recovery(context):
+                            finalize_recovery_batch(context, interrupted=True)
                     else:
                         finalize_run_request(run["run_id"], "temporary_failure")
                 except Exception as error:
@@ -555,7 +557,8 @@ def process_step(args):
             "La fecha límite del ciclo se ha excedido",
         )
         if "recovery_requests" in context:
-            finalize_recovery_batch(context, interrupted=True)
+            if not reopen_recovery(context):
+                finalize_recovery_batch(context, interrupted=True)
         raise RuntimeError(
             "El ciclo ha expirado"
         )
@@ -572,7 +575,8 @@ def process_step(args):
                 "El ciclo alcanzó su máximo de intentos",
             )
             if "recovery_requests" in context:
-                finalize_recovery_batch(context, interrupted=True)
+                if not reopen_recovery(context):
+                    finalize_recovery_batch(context, interrupted=True)
             raise RuntimeError(
                 "El ciclo alcanzó su máximo de intentos"
             )
@@ -621,6 +625,13 @@ def process_step(args):
             finalize(run, context)
 
     except Exception as error:
+
+        # dbt o la exportación Gold no terminaron: el asentamiento previo
+        # no puede dejar solicitudes cerradas sin snapshot.
+        try:
+            reopen_recovery(context)
+        except Exception:
+            traceback.print_exc()
 
         try:
             fail_run(

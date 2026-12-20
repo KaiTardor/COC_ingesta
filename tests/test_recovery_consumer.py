@@ -261,6 +261,67 @@ class TestRecoveryBatch(unittest.TestCase):
         self.assertEqual(context["api_usage"]["requests"], 3)
 
 
+class TestSettlementRollback(unittest.TestCase):
+    def context(self, count=3):
+        return {
+            "run_id": "batch",
+            "capture_root": "root",
+            "recovery_requests": [dict(ROW, request_id=f"chw-{i}", clan_tag=f"#{i}", months=["2026-09"])
+                                  for i in range(count)],
+            "recovery_attempted": [f"#{i}" for i in range(count)],
+        }
+
+    def settle(self, context):
+        with patch("scripts.tracking.recovery_requests.classify_captures",
+                   return_value=("recovered", "2026-09")), \
+                patch("scripts.tracking.recovery_requests.finalize_batch_requests"), \
+                patch.object(warlog_historical, "save_context"):
+            self.assertTrue(warlog_historical.settle_recovery(context))
+
+    def test_failure_during_dbt_or_before_the_gold_export_reopens_every_request(self):
+        context = self.context()
+        self.settle(context)
+        with patch("scripts.tracking.recovery_requests.reopen_settled_requests") as reopen, \
+                patch.object(warlog_historical, "save_context"):
+            self.assertTrue(warlog_historical.reopen_recovery(context))
+            self.assertFalse(warlog_historical.reopen_recovery(context))
+        reopen.assert_called_once_with(["chw-0", "chw-1", "chw-2"])
+        self.assertFalse(context["recovery_settled"])
+
+    def test_resume_after_reopen_settles_again_idempotently(self):
+        context = self.context(1)
+        self.settle(context)
+        with patch("scripts.tracking.recovery_requests.reopen_settled_requests"), \
+                patch.object(warlog_historical, "save_context"):
+            warlog_historical.reopen_recovery(context)
+        with patch("scripts.tracking.recovery_requests.classify_captures",
+                   return_value=("recovered", "2026-09")), \
+                patch("scripts.tracking.recovery_requests.finalize_batch_requests") as settle, \
+                patch.object(warlog_historical, "save_context"):
+            self.assertTrue(warlog_historical.settle_recovery(context))
+            self.assertFalse(warlog_historical.settle_recovery(context))
+        settle.assert_called_once()
+
+    def test_interruption_before_the_settlement_keeps_requests_claimed(self):
+        context = self.context()
+        with patch("scripts.tracking.recovery_requests.reopen_settled_requests") as reopen, \
+                patch.object(warlog_historical, "save_context") as save:
+            self.assertFalse(warlog_historical.reopen_recovery(context))
+        reopen.assert_not_called()
+        save.assert_not_called()
+
+    def test_reopen_sql_preserves_attempts_and_only_touches_done_requests(self):
+        from scripts.tracking import recovery_requests
+
+        sql = recovery_requests.reopen_settled_requests_sql(["chw-0", "chw-1"])
+        self.assertIn("request_status = 'DONE'", sql)
+        self.assertIn("coalesce(attempt_count, 0)", sql)
+        self.assertNotIn("attempt_count = 0", sql)
+        self.assertIn("'QUEUED'", sql)
+        self.assertIn("'EXPIRED'", sql)
+        self.assertIsNone(recovery_requests.reopen_settled_requests_sql([]))
+
+
 class TestSettleBeforeDbt(unittest.TestCase):
     def test_settles_once_after_bronze_and_before_the_gold_build(self):
         context = {"run_id": "batch", "recovery_requests": [dict(ROW, months=["2026-09", "2026-10"])],
