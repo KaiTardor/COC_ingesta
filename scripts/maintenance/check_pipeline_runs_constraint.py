@@ -34,11 +34,20 @@ def main():
 
     found = constraint_clause(CATALOG)
     if found is None:
-        print("Constraint valid_run_status: no encontrada")
-        print("Resultado: revisar manualmente (sin definición que corregir).")
-        return 0
-
-    clause = str(found[1])
+        # Delta puede no exponer la constraint en information_schema:
+        # buscarla también en la descripción extendida de la tabla.
+        extended = " ".join(
+            " ".join(str(cell) for cell in row if cell is not None)
+            for row in execute_sql(f"DESCRIBE EXTENDED {RUNS}")
+        )
+        print("Constraint en DESCRIBE EXTENDED:", "valid_run_status" in extended)
+        if "valid_run_status" not in extended:
+            print("Constraint valid_run_status: no encontrada")
+            print("Resultado: revisar manualmente (sin definición que corregir).")
+            return 0
+        clause = extended
+    else:
+        clause = str(found[1])
     print("Constraint valid_run_status:", clause)
     if "EXPIRED" in clause.upper():
         print("Resultado: correcta, incluye EXPIRED.")
