@@ -359,6 +359,33 @@ class TestSettlementRollback(unittest.TestCase):
         executed = execute.call_args.args[0]
         self.assertIn("temporary_failure", executed)
 
+    def test_finalize_batch_keeps_run_id_for_settled_done_requests(self):
+        from scripts.tracking import recovery_requests
+
+        captured = {}
+
+        def fake_exec(sql):
+            captured["sql"] = sql
+
+        with patch("scripts.common.databricks.execute_sql", side_effect=fake_exec):
+            recovery_requests.finalize_batch_requests("run-1", [("chw-0", "recovered", "2026-09", True)])
+
+        sql = captured["sql"]
+        # The settled DONE row must keep its run_id so an interrupted run can be reconciled.
+        self.assertIn("WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN t.run_id", sql)
+        # Only QUEUED retries release the run_id.
+        self.assertIn("ELSE NULL", sql)
+
+    def test_reconciliation_does_not_reopen_active_running_run(self):
+        from scripts.tracking import recovery_requests
+
+        sql = recovery_requests.reconcile_orphaned_settled_requests_sql(stale_hours=2)
+        # Active RUNNING runs are excluded unless stale.
+        self.assertIn("status = 'RUNNING'", sql)
+        self.assertIn("updated_at < current_timestamp() - INTERVAL 2 HOURS", sql)
+        # No blanket reopen of RUNNING runs.
+        self.assertNotIn("status IN ('FAILED', 'EXPIRED', 'RUNNING')", sql)
+
     def test_next_recovery_start_reconciles_orphans_before_claiming(self):
         from scripts.orchestration import warlog_historical
 

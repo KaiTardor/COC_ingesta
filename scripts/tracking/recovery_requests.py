@@ -566,7 +566,11 @@ def finalize_batch_requests(run_id, outcomes):
             t.attempt_count = t.attempt_count + s.attempted,
             t.last_attempt_at = CASE WHEN s.attempted = 1 THEN current_timestamp() ELSE t.last_attempt_at END,
             t.last_recovered_month = coalesce(s.last_month, t.last_recovered_month),
-            t.run_id = NULL,
+            t.run_id = CASE
+                WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN t.run_id
+                WHEN s.attempted = 1 AND t.attempt_count + 1 >= {MAX_REQUEST_ATTEMPTS} THEN t.run_id
+                ELSE NULL
+            END,
             t.claim_expires_at = NULL,
             t.updated_at = current_timestamp()
     """)
