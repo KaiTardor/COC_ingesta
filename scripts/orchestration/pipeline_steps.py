@@ -300,7 +300,7 @@ def extract(run, context):
 
         else:
 
-            if flow == "cwl":
+            if flow == "cwl" and not context.get("cwl_recovery_requests"):
 
                 from scripts.common.remote_cwl import (
                     restore_baseline,
