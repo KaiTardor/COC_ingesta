@@ -403,6 +403,48 @@ def reopen_settled_requests(request_ids):
         execute_sql(sql)
 
 
+def reconcile_orphaned_settled_requests_sql(stale_hours=2):
+    """Reopen requests settled by a run that never completed the snapshot.
+
+    Covers abrupt runner termination: the process died after settle_recovery
+    (requests marked DONE) but before the failure handler could reopen them.
+    Only touches runs that are definitively failed/expired, or RUNNING rows
+    stale long enough that no active runner can still be finishing the export.
+    """
+
+    return f"""
+    UPDATE {TABLE}
+    SET request_status = CASE
+            WHEN coalesce(attempt_count, 0) >= {MAX_REQUEST_ATTEMPTS}
+                THEN 'EXPIRED'
+            ELSE 'QUEUED'
+        END,
+        recovery_status = 'temporary_failure',
+        run_id = null,
+        claim_expires_at = null,
+        updated_at = current_timestamp()
+    WHERE request_status = 'DONE'
+      AND run_id IS NOT NULL
+      AND (
+        run_id IN (
+            SELECT run_id FROM {CATALOG}.control.pipeline_runs
+            WHERE status IN ('FAILED', 'EXPIRED')
+        )
+        OR run_id IN (
+            SELECT run_id FROM {CATALOG}.control.pipeline_runs
+            WHERE status = 'RUNNING'
+              AND updated_at < current_timestamp() - INTERVAL {int(stale_hours)} HOURS
+        )
+      )
+    """
+
+
+def reconcile_orphaned_settled_requests(stale_hours=2):
+    from scripts.common.databricks import execute_sql
+
+    execute_sql(reconcile_orphaned_settled_requests_sql(stale_hours=stale_hours))
+
+
 def reopen_request_sql(clan_tag):
     """SQL para reabrir una solicitud DONE/EXPIRED (el clan puede volver
     a pedir recuperación). Conserva last_recovered_month; los meses

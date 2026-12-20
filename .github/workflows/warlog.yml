@@ -49,7 +49,7 @@ jobs:
       environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
       flow: warlog
       mode: recovery
-      max_clans: ${{ inputs.recovery_max_clans || fromJSON(vars.COC_RECOVERY_MAX_CLANS || '50') }}
+      max_clans: ${{ fromJSON(format('{0}', inputs.recovery_max_clans || vars.COC_RECOVERY_MAX_CLANS || '50')) }}
       max_requests: ${{ fromJSON(vars.COC_RECOVERY_MAX_REQUESTS || '3000') }}
       max_429_retries: 2
     secrets: inherit

@@ -143,9 +143,13 @@ def start_recovery_request(max_requests=3000, max_429_retries=2, max_clans=50):
     from scripts.tracking.recovery_requests import (
         claim_requests,
         finalize_batch_requests,
+        reconcile_orphaned_settled_requests,
         release_expired_requests,
     )
 
+    # A hard-killed runner may have left settled requests marked DONE
+    # without exporting the snapshot; reopen them before claiming work.
+    reconcile_orphaned_settled_requests()
     release_expired_requests()
 
     run_id = str(uuid4())

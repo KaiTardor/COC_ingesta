@@ -91,7 +91,8 @@ class TestPrepareRecovery(unittest.TestCase):
 
 class TestStartRecoveryRequest(unittest.TestCase):
     def run_request(self, row, start_cycle=None):
-        with patch("scripts.tracking.recovery_requests.release_expired_requests"):
+        with patch("scripts.tracking.recovery_requests.reconcile_orphaned_settled_requests"):
+          with patch("scripts.tracking.recovery_requests.release_expired_requests"):
             with patch("scripts.tracking.recovery_requests.claim_requests",
                        return_value=[row] if row else []):
                 with patch("scripts.tracking.recovery_requests.finalize_batch_requests",
@@ -135,7 +136,8 @@ class TestStartRecoveryRequest(unittest.TestCase):
     def test_failure_does_not_leave_request_running(self):
         with patch("scripts.orchestration.warlog_historical.current_month",
                    return_value="2026-12"):
-            with patch("scripts.tracking.recovery_requests.release_expired_requests"):
+            with patch("scripts.tracking.recovery_requests.reconcile_orphaned_settled_requests"):
+              with patch("scripts.tracking.recovery_requests.release_expired_requests"):
                 with patch("scripts.tracking.recovery_requests.claim_requests",
                            return_value=[ROW]):
                     with patch("scripts.tracking.recovery_requests.finalize_batch_requests") as finalize:
@@ -168,7 +170,8 @@ class TestRecoveryBatch(unittest.TestCase):
             with self.subTest(count=count):
                 requests = self.context(count)["recovery_requests"]
                 requests[-1]["last_recovered_month"] = "2026-09"
-                with patch("scripts.tracking.recovery_requests.release_expired_requests"), \
+                with patch("scripts.tracking.recovery_requests.reconcile_orphaned_settled_requests"), \
+                        patch("scripts.tracking.recovery_requests.release_expired_requests"), \
                         patch("scripts.tracking.recovery_requests.claim_requests", return_value=requests) as claim, \
                         patch.object(warlog_historical, "current_month", return_value="2026-12"), \
                         patch.object(normal_wars_daily, "start_cycle") as start:
@@ -320,6 +323,61 @@ class TestSettlementRollback(unittest.TestCase):
         self.assertIn("'QUEUED'", sql)
         self.assertIn("'EXPIRED'", sql)
         self.assertIsNone(recovery_requests.reopen_settled_requests_sql([]))
+
+    def test_abrupt_runner_kill_after_settlement_is_reconciled_on_next_execution(self):
+        """Runner dies after DONE settlement, before dbt/export finishes.
+
+        The next recovery start must reopen the orphaned DONE requests so
+        they do not claim data that was never exported to Gold.
+        """
+        from scripts.tracking import recovery_requests
+
+        context = self.context(2)
+        # Settlement happened, then the runner was killed hard (no reopen).
+        self.settle(context)
+        self.assertTrue(context["recovery_settled"])
+        self.assertEqual(
+            context["recovery_settled_ids"],
+            ["chw-0", "chw-1"],
+        )
+
+        sql = recovery_requests.reconcile_orphaned_settled_requests_sql(stale_hours=2)
+        # Only definitively broken runs, or stale RUNNING runs.
+        self.assertIn("request_status = 'DONE'", sql)
+        self.assertIn("run_id IS NOT NULL", sql)
+        self.assertIn("IN ('FAILED', 'EXPIRED')", sql)
+        self.assertIn("status = 'RUNNING'", sql)
+        self.assertIn("INTERVAL 2 HOURS", sql)
+        self.assertIn("coalesce(attempt_count, 0)", sql)
+        self.assertNotIn("attempt_count = 0", sql)
+        # A successful run must never be reopened.
+        self.assertNotIn("SUCCESS", sql)
+
+        with patch("scripts.common.databricks.execute_sql") as execute:
+            recovery_requests.reconcile_orphaned_settled_requests(stale_hours=2)
+        execute.assert_called_once()
+        executed = execute.call_args.args[0]
+        self.assertIn("temporary_failure", executed)
+
+    def test_next_recovery_start_reconciles_orphans_before_claiming(self):
+        from scripts.orchestration import warlog_historical
+
+        calls = []
+
+        def fake_exec(sql):
+            calls.append(sql)
+            return []
+
+        with patch("scripts.common.databricks.execute_sql", side_effect=fake_exec), \
+                patch("scripts.tracking.recovery_requests.claim_requests", return_value=[]):
+            result = warlog_historical.start_recovery_request(max_requests=10, max_clans=1)
+
+        self.assertIsNone(result)
+        # Reconcile runs before the claim query/claim.
+        self.assertTrue(any("request_status = 'DONE'" in sql and "pipeline_runs" in sql for sql in calls))
+        reconcile_idx = next(i for i, sql in enumerate(calls) if "pipeline_runs" in sql and "request_status = 'DONE'" in sql)
+        release_idx = next(i for i, sql in enumerate(calls) if "claim_expires_at < current_timestamp()" in sql)
+        self.assertLess(reconcile_idx, release_idx)
 
 
 class TestSettleBeforeDbt(unittest.TestCase):
