@@ -171,17 +171,18 @@ def extract(context):
                 else:
                     clans = sorted({c.get("tag") for c in payload.get("clans") or [] if c.get("tag")})
 
-                # La cobertura esperada se calcula con el estado individual
-                # de cada guerra (warEnded), no con el estado agregado.
-                finished = clashk_cwl.finished_war_tags(payload)
-                expected[f"{tag}|{season}"] = len(finished)
-                if current >= len(finished):
+                # La cobertura esperada es por clan y temporada: cada clan
+                # disputa una guerra por ronda, no las 28 del grupo completo.
+                # Las rondas todavía no finalizadas cuentan para no asentar
+                # una temporada incompleta como recuperada.
+                rounds = clashk_cwl.clan_rounds(payload)
+                expected[f"{tag}|{season}"] = rounds
+                if current >= rounds:
                     continue
 
                 try:
                     summary = clashk_cwl.capture_group(
                         tag, season, _season_root(context, season), client, payload=payload,
-                        finished_war_tags=finished,
                     )
                 except clashk_cwl.SeasonUnavailable:
                     unavailable.setdefault(tag, {})[season] = "provider_404"

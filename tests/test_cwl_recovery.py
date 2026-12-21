@@ -1,7 +1,9 @@
 import unittest
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.orchestration import cwl_recovery
@@ -28,6 +30,29 @@ def context(**overrides):
     }
     value.update(overrides)
     return value
+
+
+def partial_group():
+    """7 rondas programadas, 3 finalizadas y 4 todavía sin guerra."""
+
+    clans = ["#2RQJJRYLU", "#2B", "#2C", "#2D"]
+    pairs = [("#2RQJJRYLU", "#2B"), ("#2C", "#2D"),
+             ("#2RQJJRYLU", "#2C"), ("#2B", "#2D"),
+             ("#2RQJJRYLU", "#2D"), ("#2B", "#2C")]
+    rounds = [{"warTags": [
+        {"tag": f"#W{round_number * 2 + index + 1}", "season": "2026-12-01", "state": "warEnded",
+         "teamSize": 15,
+         "clan": {"tag": a, "members": [{"tag": "#P1", "attacks": []}]},
+         "opponent": {"tag": b, "members": [{"tag": "#P2", "attacks": []}]}}
+        for index, (a, b) in enumerate(pairs[round_number * 2:round_number * 2 + 2])
+    ]} for round_number in range(3)]
+    rounds += [{"warTags": ["#0"]} for _ in range(4)]
+    return {
+        "state": "inWar", "season": "2026-12-01",
+        "warLeague": {"id": 48000019, "name": "Titan League III"},
+        "clans": [{"tag": tag, "members": []} for tag in clans],
+        "rounds": rounds,
+    }
 
 
 class TestCwlRecoveryClassification(unittest.TestCase):
@@ -101,31 +126,52 @@ class TestCwlRecoveryCoverageSkip(unittest.TestCase):
         self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-06"], 7)
         self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-07"], 7)
 
-    def test_incomplete_season_is_fetched_and_captured(self):
-        ctx = context(
-            seasons=["2026-12"],
-            cwl_recovery_requests=[{**ROW, "months": ["2026-12"]}],
-            cwl_attempted=[],
-            cwl_expected_rounds={},
-            created_at="2099-01-01T00:00:00+00:00",
-        )
-        payload = {"state": "warEnded", "clans": [{"tag": "#2RQJJRYLU"}], "rounds": [{"warTags": ["#W1"] * 4}]}
-        client = type("C", (), {"get": lambda self, path: payload})()
-        with patch.object(cwl_recovery, "_load_groups", return_value={}), \
-                patch.object(cwl_recovery, "_season_root", return_value=Path("/tmp/captures/season")), \
-                patch.object(cwl_recovery, "resolve_data_path", return_value=Path("/tmp/captures")), \
-                patch("scripts.orchestration.cwl_recovery.save_context"), \
-                patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
-                patch("scripts.extraction.clashk_cwl.existing_coverage",
-                      return_value={("#2RQJJRYLU", "2026-12"): 6}), \
-                patch("scripts.extraction.clashk_cwl.seasons", return_value={"2026-12": {"season": "2026-12"}}), \
-                patch("scripts.extraction.clashk_cwl.finished_war_tags", return_value=["#W1"] * 7), \
-                patch("scripts.extraction.clashk_cwl.capture_group", return_value={"group_id": "G", "clan_tags": ["#2RQJJRYLU"], "rounds": 7}) as capture:
-            attempted = cwl_recovery.extract(ctx)
+    def test_incomplete_season_is_fetched_with_the_real_capture_signature(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ctx = context(
+                capture_root=directory,
+                seasons=["2026-12"],
+                cwl_recovery_requests=[{**ROW, "months": ["2026-12"]}],
+                cwl_attempted=[],
+                cwl_expected_rounds={},
+                created_at="2099-01-01T00:00:00+00:00",
+            )
+            payload = partial_group()
+            client = type("C", (), {"get": lambda self, path: payload})()
+            with patch.object(cwl_recovery, "_load_groups", return_value={}), \
+                    patch.object(cwl_recovery, "resolve_data_path", return_value=root), \
+                    patch("scripts.orchestration.cwl_recovery.save_context"), \
+                    patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
+                    patch("scripts.extraction.clashk_cwl.existing_coverage",
+                          return_value={("#2RQJJRYLU", "2026-12"): 3}), \
+                    patch("scripts.extraction.clashk_cwl.seasons",
+                          return_value={"2026-12": {"season": "2026-12"}}):
+                attempted = cwl_recovery.extract(ctx)
 
-        self.assertEqual(attempted, 1)
-        capture.assert_called_once()
-        self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-12"], 7)
+            self.assertEqual(attempted, 1)
+            self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-12"], 7)
+            self.assertTrue((root / "2026-12" / "manifest.json").is_file())
+            with patch("scripts.orchestration.cwl_recovery.resolve_data_path", return_value=root), \
+                    patch("scripts.extraction.clashk_cwl.existing_coverage", return_value={}):
+                outcome = cwl_recovery.classify(ctx)[0]
+            self.assertEqual(outcome[0], "ccwl-2RQJJRYLU")
+            self.assertEqual(outcome[1], "partial")
+            self.assertIsNone(outcome[2])
+
+
+    def test_pending_run_keeps_requests_and_attempts(self):
+        ctx = context()
+        pending = {"pipeline": "cwl", "run_id": "e51df6b5-3b61-464b-a03c-5f2cf9b976b1"}
+        with patch("scripts.orchestration.pipeline_state.pending_runs", return_value=[pending]), \
+                patch("scripts.orchestration.run_context.load_context", return_value=ctx):
+            prepared = cwl_recovery.prepare_recovery(
+                SimpleNamespace(),
+                lambda run_id, action: {"run_id": run_id, "has_work": True},
+            )
+        self.assertEqual(prepared["run_id"], pending["run_id"])
+        self.assertEqual(ctx["cwl_recovery_requests"][0]["request_id"], "ccwl-2RQJJRYLU")
+        self.assertEqual(ctx["cwl_attempted"], ["#2RQJJRYLU"])
 
 
 class TestCwlRecoveryExportRegistration(unittest.TestCase):
