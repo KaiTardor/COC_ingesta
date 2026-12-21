@@ -69,6 +69,10 @@ def extract(context):
     if not pending:
         return 0
 
+    # El pipeline persiste el directorio de captura aunque no haya nuevas guerras.
+    capture_root = resolve_data_path(context["capture_root"])
+    capture_root.mkdir(parents=True, exist_ok=True)
+
     usage = RequestUsage.from_dict(context.get("api_usage"))
     deadline = _deadline(context)
     attempted = context.setdefault("cwl_attempted", [])

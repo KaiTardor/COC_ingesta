@@ -86,6 +86,7 @@ class TestCwlRecoveryCoverageSkip(unittest.TestCase):
         client = object()
         with patch.object(cwl_recovery, "_load_groups", return_value={}), \
                 patch.object(cwl_recovery, "_season_root", return_value=Path("/tmp/captures/season")), \
+                patch.object(cwl_recovery, "resolve_data_path", return_value=Path("/tmp/captures")), \
                 patch("scripts.orchestration.cwl_recovery.save_context"), \
                 patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
                 patch("scripts.extraction.clashk_cwl.existing_coverage",
@@ -112,6 +113,7 @@ class TestCwlRecoveryCoverageSkip(unittest.TestCase):
         client = type("C", (), {"get": lambda self, path: payload})()
         with patch.object(cwl_recovery, "_load_groups", return_value={}), \
                 patch.object(cwl_recovery, "_season_root", return_value=Path("/tmp/captures/season")), \
+                patch.object(cwl_recovery, "resolve_data_path", return_value=Path("/tmp/captures")), \
                 patch("scripts.orchestration.cwl_recovery.save_context"), \
                 patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
                 patch("scripts.extraction.clashk_cwl.existing_coverage",
