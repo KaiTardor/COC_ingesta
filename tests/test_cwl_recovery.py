@@ -121,5 +121,17 @@ class TestCwlRecoveryExportRegistration(unittest.TestCase):
             self.assertIn("ningún lote registrado", str(error.exception))
 
 
+class TestCwlRecoveryMonthValidation(unittest.TestCase):
+    def test_cwl_window_accepts_current_month(self):
+        from scripts.orchestration.warlog_historical import historical_months, month_range
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+        with patch("scripts.orchestration.warlog_historical.current_month", return_value="2026-12"):
+            with self.assertRaises(ValueError):
+                historical_months("2026-11", "2026-12")
+            self.assertEqual(month_range("2026-11", "2026-12"), ["2026-11", "2026-12"])
+
+
 if __name__ == "__main__":
     unittest.main()

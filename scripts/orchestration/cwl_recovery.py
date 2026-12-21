@@ -10,6 +10,8 @@ from datetime import datetime, timedelta
 
 from scripts.common.calendar import utc_now
 from scripts.common.api import RequestUsage, request_budget
+from urllib.parse import quote
+
 from scripts.extraction import clashk_cwl
 from scripts.orchestration.run_context import resolve_data_path, save_context
 
@@ -74,6 +76,9 @@ def extract(context):
     unavailable = context.setdefault("cwl_unavailable", {})
     failures = context.setdefault("cwl_failures", {})
     expected = context.setdefault("cwl_expected_rounds", {})
+    # Cache de grupos ya consultados en este run: varios clanes pueden
+    # pertenecer al mismo grupo y no debe consultarse dos veces.
+    fetched = {}
     client = clashk_cwl.ClashKingClient()
 
     tags = [request["clan_tag"] for request in pending]
@@ -110,17 +115,48 @@ def extract(context):
                 if season not in available:
                     unavailable.setdefault(tag, {})[season] = "not_listed"
                     continue
-                expected[f"{tag}|{season}"] = clashk_cwl.expected_rounds(available[season])
+
+                # Un grupo ya consultado en este run se reutiliza por sus
+                # clanes, aunque la solicitud sea de otro tag.
+                payload = None
+                for cached_tag, seasons in fetched.items():
+                    for cached_season, cached in seasons.items():
+                        if cached_season == season and tag in cached.get("clans", []):
+                            payload = cached["payload"]
+                            break
+                    if payload is not None:
+                        break
+
+                if payload is None:
+                    if any(tag in clans for clans in groups.get(season, {}).values()):
+                        continue
+                    if utc_now() >= deadline or (
+                        usage.limit is not None and usage.requests >= usage.limit
+                    ):
+                        break
+                    try:
+                        payload = client.get(f"/v2/cwl/{quote(tag)}/group?season={season}")
+                    except clashk_cwl.SeasonUnavailable:
+                        unavailable.setdefault(tag, {})[season] = "provider_404"
+                        continue
+                    except clashk_cwl.CwlProviderError as error:
+                        failures[tag] = {"season": season, "error": str(error)}
+                        continue
+                    clans = sorted({c.get("tag") for c in payload.get("clans") or [] if c.get("tag")})
+                    fetched.setdefault(tag, {})[season] = {"payload": payload, "clans": clans}
+                    context["api_usage"] = usage.as_dict()
+                    save_context(context)
+                else:
+                    clans = sorted({c.get("tag") for c in payload.get("clans") or [] if c.get("tag")})
+
+                # La cobertura esperada se calcula con el estado individual
+                # de cada guerra (warEnded), no con el estado agregado.
+                expected[f"{tag}|{season}"] = len(clashk_cwl.finished_war_tags(payload))
                 if coverage.get((tag, season), 0) >= expected[f"{tag}|{season}"]:
                     continue
-                if any(tag in clans for clans in groups.get(season, {}).values()):
-                    continue
-                if utc_now() >= deadline or (
-                    usage.limit is not None and usage.requests >= usage.limit
-                ):
-                    break
+
                 try:
-                    summary = clashk_cwl.capture_group(tag, season, _season_root(context, season), client)
+                    summary = clashk_cwl.capture_group(tag, season, _season_root(context, season), client, payload=payload)
                 except clashk_cwl.SeasonUnavailable:
                     unavailable.setdefault(tag, {})[season] = "provider_404"
                 except clashk_cwl.ProviderAccessDenied as error:
@@ -290,21 +326,23 @@ def start_recovery_request(max_requests=3000, max_429_retries=2, max_clans=50):
     if not claimed:
         return None
 
-    from scripts.orchestration.warlog_historical import historical_months
+    from scripts.orchestration.warlog_historical import month_range
 
     prepared = []
     skipped = []
     for row in claimed:
         try:
-            months = historical_months(row["months_from"], row["months_to"] or row["months_from"])
+            # CWL puede incluir el mes en curso: las guerras finalizadas de
+            # la temporada actual ya están disponibles en el proveedor.
+            # Se valida con el mes siguiente (no con el actual) para no
+            # descartar la temporada en curso.
+            months = month_range(row["months_from"], row["months_to"] or row["months_from"])
         except (TypeError, ValueError):
             skipped.append((row["request_id"], "temporary_failure", None, True))
             continue
-        previous = row.get("last_recovered_month")
-        months = [month for month in months if not previous or month > previous]
-        if not months:
-            skipped.append((row["request_id"], "recovered", previous, False))
-            continue
+        # No se usa last_recovered_month como criterio: puede existir un
+        # hueco intermedio. La cobertura real se comprueba por temporada
+        # durante la extracción (existing_coverage + guerras warEnded).
         prepared.append(dict(row, months=months))
 
     if skipped:

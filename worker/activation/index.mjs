@@ -58,7 +58,8 @@ const registerRecovery = (catalog, lookback, kind = "warlog") => `
       :clan_tag AS clan_tag, '${kind}' AS kind, 'QUEUED' AS request_status, 'pending' AS recovery_status,
       1 AS priority, null AS not_before_at, cast(:started_at AS timestamp) AS activation_started_at,
       date_format(add_months(cast(:started_at AS timestamp), -${lookback}), 'yyyy-MM') AS months_from,
-      date_format(add_months(cast(:started_at AS timestamp), -1), 'yyyy-MM') AS months_to,
+      date_format(add_months(cast(:started_at AS timestamp),
+        ${kind === "cwl" ? "0" : "-1"}), 'yyyy-MM') AS months_to,
       3000 AS max_requests, 2 AS max_429_retries, null AS warlog_from,
       0 AS attempt_count, null AS last_attempt_at, null AS next_attempt_at,
       null AS last_error_code, null AS last_error_message,
@@ -69,7 +70,8 @@ const registerRecovery = (catalog, lookback, kind = "warlog") => `
   WHEN MATCHED AND :reopen = 'true' AND t.request_status IN ('DONE', 'EXPIRED')
     AND coalesce(t.activation_started_at, t.created_at) < s.activation_started_at
     THEN UPDATE SET request_status = 'QUEUED', recovery_status = 'pending',
-      activation_started_at = s.activation_started_at, attempt_count = 0,
+      activation_started_at = s.activation_started_at, months_from = s.months_from,
+      months_to = s.months_to, last_recovered_month = null, attempt_count = 0,
       run_id = null, claim_expires_at = null, not_before_at = null, next_attempt_at = null,
       last_error_code = null, last_error_message = null, updated_at = s.updated_at
   WHEN NOT MATCHED THEN INSERT (

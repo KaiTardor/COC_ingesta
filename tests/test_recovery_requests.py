@@ -207,6 +207,19 @@ class TestDefaultMonthWindow(unittest.TestCase):
             ("2026-09", "2026-11"),
         )
 
+    def test_cwl_default_window_includes_the_current_month(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+        self.assertEqual(
+            recovery_requests.default_month_window(now=now, lookback=3),
+            ("2026-09", "2026-11"),
+        )
+        self.assertEqual(
+            recovery_requests.default_month_window(now=now, lookback=3, kind="cwl"),
+            ("2026-10", "2026-12"),
+        )
+
     def test_register_requests_uses_default_window(self):
         with patch("scripts.tracking.recovery_requests.register_request") as register:
             with patch("scripts.tracking.recovery_requests.default_month_window",
