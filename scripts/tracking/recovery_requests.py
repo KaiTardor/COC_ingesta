@@ -468,17 +468,30 @@ def reconcile_orphaned_settled_requests(stale_hours=2):
     execute_sql(reconcile_orphaned_settled_requests_sql(stale_hours=stale_hours))
 
 
-def reopen_request_sql(clan_tag):
+def reopen_request_sql(clan_tag, kind="warlog", months_from=None, months_to=None):
     """SQL para reabrir una solicitud DONE/EXPIRED (el clan puede volver
     a pedir recuperación). Conserva last_recovered_month; los meses
-    ya recuperados se filtran al reclamar."""
+    ya recuperados se filtran al reclamar. Permite ampliar la ventana
+    de una solicitud ya registrada sin crear otra fila."""
+
+    kind = request_kind(kind)
+    window = ""
+    if months_from:
+        window += f", months_from = '{months_from}'"
+    if months_to:
+        window += f", months_to = '{months_to}'"
 
     return f"""
     UPDATE {TABLE}
     SET request_status = 'QUEUED',
         recovery_status = 'pending',
+        run_id = null,
+        claim_expires_at = null,
+        attempt_count = 0,
+        {window[2:] if window else "updated_at = current_timestamp()"},
         updated_at = current_timestamp()
     WHERE clan_tag = '{clan_tag}'
+      AND {kind_condition(kind)}
       AND request_status IN ('DONE', 'EXPIRED')
     """
 
