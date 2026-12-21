@@ -238,6 +238,15 @@ def activate_clans(tags, manual=False, execute=False, recovery="both",
 
     if recovery in {"both", "cwl"}:
         if cwl_recovery_enabled():
+            from scripts.tracking.recovery_requests import (
+                reopen_request_sql,
+            )
+
+            for tag in tags:
+                if months_from or months_to:
+                    execute_sql(reopen_request_sql(
+                        tag, kind="cwl", months_from=months_from, months_to=months_to,
+                    ))
             register_requests(tags, months_from=months_from, months_to=months_to, kind="cwl")
         else:
             print("Aviso: recuperación CWL deshabilitada (COC_CWL_RECOVERY_ENABLED)")
