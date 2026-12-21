@@ -48,6 +48,27 @@ class TestClashKingCapture(unittest.TestCase):
         with self.assertRaises(ValueError):
             clashk_cwl.normalize_season("2026-13")
 
+    def test_finished_war_tags_can_filter_by_clan(self):
+        payload = {"rounds": [{"warTags": [
+            war("#W1", "#2A", "#2B"), war("#W2", "#2C", "#2D"),
+        ]}]}
+        self.assertEqual(clashk_cwl.finished_war_tags(payload), ["#W1", "#W2"])
+        self.assertEqual(clashk_cwl.finished_war_tags(payload, "#2A"), ["#W1"])
+
+    def test_clan_rounds_counts_rounds_not_group_wars(self):
+        rotation = [
+            [("#2A", "#2B"), ("#2C", "#2D"), ("#2E", "#2F"), ("#2G", "#2H")],
+            [("#2A", "#2C"), ("#2B", "#2E"), ("#2D", "#2F"), ("#2G", "#2H")],
+            [("#2A", "#2D"), ("#2B", "#2F"), ("#2C", "#2G"), ("#2E", "#2H")],
+        ]
+        payload = {"rounds": [{"warTags": [
+            war(f"#W{round_number * 4 + index + 1}", a, b)
+            for index, (a, b) in enumerate(rotation[round_number % 3])
+        ]} for round_number in range(7)]}
+        self.assertEqual(len(clashk_cwl.finished_war_tags(payload)), 28)
+        self.assertEqual(len(clashk_cwl.finished_war_tags(payload, "#2A")), 7)
+        self.assertEqual(clashk_cwl.clan_rounds(payload), 7)
+
     def test_expected_rounds_comes_from_the_aggregate(self):
         item = {"rounds": {"won": 5, "tied": 0, "lost": 2}}
         self.assertEqual(clashk_cwl.expected_rounds(item), 7)

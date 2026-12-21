@@ -182,15 +182,30 @@ def group_payload(war):
     return rounds
 
 
-def finished_war_tags(payload):
-    """Identificadores de guerras finalizadas según su estado individual."""
+def finished_war_tags(payload, clan_tag=None):
+    """Guerras finalizadas según su estado individual, de un clan si se pide."""
 
     return [
         war.get("tag")
         for entry in (payload or {}).get("rounds") or []
         for war in entry.get("warTags") or []
-        if isinstance(war, dict) and war.get("state") == "warEnded" and war.get("tag")
+        if isinstance(war, dict)
+        and war.get("state") == "warEnded"
+        and war.get("tag")
+        and (
+            clan_tag is None
+            or clan_tag in {
+                (war.get("clan") or {}).get("tag"),
+                (war.get("opponent") or {}).get("tag"),
+            }
+        )
     ]
+
+
+def clan_rounds(payload):
+    """Rondas que disputa cada clan del grupo (una guerra por ronda)."""
+
+    return len((payload or {}).get("rounds") or []) or DEFAULT_ROUNDS
 
 
 def capture_group(tag, season, root, client, payload=None):
