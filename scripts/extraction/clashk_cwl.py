@@ -182,15 +182,28 @@ def group_payload(war):
     return rounds
 
 
-def capture_group(tag, season, root, client):
+def finished_war_tags(payload):
+    """Identificadores de guerras finalizadas según su estado individual."""
+
+    return [
+        war.get("tag")
+        for entry in (payload or {}).get("rounds") or []
+        for war in entry.get("warTags") or []
+        if isinstance(war, dict) and war.get("state") == "warEnded" and war.get("tag")
+    ]
+
+
+def capture_group(tag, season, root, client, payload=None):
     """Descarga un grupo y escribe la captura reutilizable.
 
-    Devuelve un dict con el resumen; lanza ``SeasonUnavailable`` si el
-    proveedor no tiene esa temporada y ``CwlProviderError`` si falla.
+    ``payload`` permite reutilizar un grupo ya consultado para otro clan
+    del mismo grupo. Devuelve el resumen; lanza ``SeasonUnavailable`` si
+    el proveedor no tiene esa temporada y ``CwlProviderError`` si falla.
     """
 
     season = normalize_season(season)
-    payload = client.get(f"/v2/cwl/{quote(tag)}/group?season={season}")
+    if payload is None:
+        payload = client.get(f"/v2/cwl/{quote(tag)}/group?season={season}")
     if not isinstance(payload, dict):
         raise CwlProviderError("Grupo no válido")
 

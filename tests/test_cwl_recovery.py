@@ -74,6 +74,60 @@ class TestCwlRecoveryClassification(unittest.TestCase):
         self.assertEqual(self.classify(ctx), [("ccwl-2RQJJRYLU", "pending", None, False)])
 
 
+class TestCwlRecoveryCoverageSkip(unittest.TestCase):
+    def test_complete_seasons_skip_before_clashking(self):
+        ctx = context(
+            seasons=["2026-06", "2026-07"],
+            cwl_recovery_requests=[{**ROW, "months": ["2026-06", "2026-07"]}],
+            cwl_attempted=[],
+            cwl_expected_rounds={},
+            created_at="2099-01-01T00:00:00+00:00",
+        )
+        client = object()
+        with patch.object(cwl_recovery, "_load_groups", return_value={}), \
+                patch.object(cwl_recovery, "_season_root", return_value=Path("/tmp/captures/season")), \
+                patch.object(cwl_recovery, "resolve_data_path", return_value=Path("/tmp/captures")), \
+                patch("scripts.orchestration.cwl_recovery.save_context"), \
+                patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
+                patch("scripts.extraction.clashk_cwl.existing_coverage",
+                      return_value={("#2RQJJRYLU", "2026-06"): 7, ("#2RQJJRYLU", "2026-07"): 7}), \
+                patch("scripts.extraction.clashk_cwl.seasons") as seasons, \
+                patch("scripts.extraction.clashk_cwl.capture_group") as capture:
+            attempted = cwl_recovery.extract(ctx)
+
+        self.assertEqual(attempted, 1)
+        seasons.assert_not_called()
+        capture.assert_not_called()
+        self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-06"], 7)
+        self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-07"], 7)
+
+    def test_incomplete_season_is_fetched_and_captured(self):
+        ctx = context(
+            seasons=["2026-12"],
+            cwl_recovery_requests=[{**ROW, "months": ["2026-12"]}],
+            cwl_attempted=[],
+            cwl_expected_rounds={},
+            created_at="2099-01-01T00:00:00+00:00",
+        )
+        payload = {"state": "warEnded", "clans": [{"tag": "#2RQJJRYLU"}], "rounds": [{"warTags": ["#W1"] * 4}]}
+        client = type("C", (), {"get": lambda self, path: payload})()
+        with patch.object(cwl_recovery, "_load_groups", return_value={}), \
+                patch.object(cwl_recovery, "_season_root", return_value=Path("/tmp/captures/season")), \
+                patch.object(cwl_recovery, "resolve_data_path", return_value=Path("/tmp/captures")), \
+                patch("scripts.orchestration.cwl_recovery.save_context"), \
+                patch("scripts.extraction.clashk_cwl.ClashKingClient", return_value=client), \
+                patch("scripts.extraction.clashk_cwl.existing_coverage",
+                      return_value={("#2RQJJRYLU", "2026-12"): 6}), \
+                patch("scripts.extraction.clashk_cwl.seasons", return_value={"2026-12": {"season": "2026-12"}}), \
+                patch("scripts.extraction.clashk_cwl.finished_war_tags", return_value=["#W1"] * 7), \
+                patch("scripts.extraction.clashk_cwl.capture_group", return_value={"group_id": "G", "clan_tags": ["#2RQJJRYLU"], "rounds": 7}) as capture:
+            attempted = cwl_recovery.extract(ctx)
+
+        self.assertEqual(attempted, 1)
+        capture.assert_called_once()
+        self.assertEqual(ctx["cwl_expected_rounds"]["#2RQJJRYLU|2026-12"], 7)
+
+
 class TestCwlRecoveryExportRegistration(unittest.TestCase):
     def test_exported_batches_are_registered_with_the_run(self):
         import contextlib
@@ -119,6 +173,18 @@ class TestCwlRecoveryExportRegistration(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as error:
                     cwl_recovery.export_cycle(ctx)
             self.assertIn("ningún lote registrado", str(error.exception))
+
+
+class TestCwlRecoveryMonthValidation(unittest.TestCase):
+    def test_cwl_window_accepts_current_month(self):
+        from scripts.orchestration.warlog_historical import historical_months, month_range
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+        with patch("scripts.orchestration.warlog_historical.current_month", return_value="2026-12"):
+            with self.assertRaises(ValueError):
+                historical_months("2026-11", "2026-12")
+            self.assertEqual(month_range("2026-11", "2026-12"), ["2026-11", "2026-12"])
 
 
 if __name__ == "__main__":

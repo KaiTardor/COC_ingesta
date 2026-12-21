@@ -307,10 +307,14 @@ def reconcile_requests(days=RECONCILE_DAYS, limit=RECONCILE_LIMIT):
     return len(tags)
 
 
-def default_month_window(now=None, lookback=None):
-    """Ventana acotada de meses cerrados: (months_from, months_to)."""
+def default_month_window(now=None, lookback=None, kind="warlog"):
+    """Ventana acotada de meses: (months_from, months_to).
 
-    from scripts.common.calendar import previous_month
+    Guerras normales terminan en el último mes cerrado; CWL incluye el
+    mes en curso porque sus guerras finalizadas ya están disponibles.
+    """
+
+    from scripts.common.calendar import current_month, previous_month
 
     if lookback is None:
         lookback = recovery_lookback_months()
@@ -318,7 +322,8 @@ def default_month_window(now=None, lookback=None):
     if lookback < 1:
         raise ValueError("Lookback no válido")
 
-    last = previous_month(now)
+    kind = request_kind(kind)
+    last = current_month(now) if kind == "cwl" else previous_month(now)
     year, month = map(int, last.split("-"))
     index = year * 12 + month - 1 - (lookback - 1)
     first_year, first_month = divmod(index, 12)
@@ -335,7 +340,7 @@ def register_requests(tags, months_from=None, months_to=None, max_requests=3000,
     """
 
     if months_from is None:
-        months_from, default_to = default_month_window()
+        months_from, default_to = default_month_window(kind=kind)
         months_to = months_to or default_to
 
     for tag in dict.fromkeys(tags):

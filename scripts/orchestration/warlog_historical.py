@@ -20,12 +20,14 @@ from scripts.orchestration.run_context import load_context, save_context
 from scripts.tracking.gestionar_tracking import cwl_tracked_clans
 
 
-def historical_months(first, last=None):
+def month_range(first, last=None):
+    """Meses inclusivos [first, last] usando el formato YYYY-MM validado."""
+
     last = last or first
     for month in (first, last):
         validate_season(month)
-    if first > last or last >= current_month():
-        raise ValueError("Indica un rango ordenado de meses cerrados")
+    if first > last:
+        raise ValueError("Indica un rango ordenado de meses")
 
     first_year, first_month = map(int, first.split("-"))
     last_year, last_month = map(int, last.split("-"))
@@ -33,6 +35,16 @@ def historical_months(first, last=None):
     for index in range(first_year * 12 + first_month - 1, last_year * 12 + last_month):
         year, month = divmod(index, 12)
         months.append(f"{year:04d}-{month + 1:02d}")
+    return months
+
+
+def historical_months(first, last=None):
+    """Meses cerrados para la recuperación de guerras normales."""
+
+    months = month_range(first, last)
+    last = last or first
+    if last >= current_month():
+        raise ValueError("Indica un rango ordenado de meses cerrados")
     return months
 
 
