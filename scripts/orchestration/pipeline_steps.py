@@ -87,6 +87,13 @@ REQUIREMENTS = {
 }
 
 
+def is_recovery(context):
+    return (
+        "recovery_requests" in context
+        or bool(context.get("cwl_recovery_requests"))
+    )
+
+
 def result(run_id, action, skipped=False):
     run = get_run(run_id)
     batches = get_batches(run_id)
@@ -136,6 +143,10 @@ def prepare(args):
         return prepare_historical(args, result)
 
     if args.mode == "recovery":
+        if args.flow == "cwl":
+            from scripts.orchestration.cwl_recovery import prepare_recovery as prepare_cwl_recovery
+
+            return prepare_cwl_recovery(args, result)
         return prepare_recovery(args, result)
 
     runs = pending_runs()
@@ -150,9 +161,9 @@ def prepare(args):
 
         from scripts.common.calendar import utc_now
 
-        if run.get("pipeline") == "warlog":
+        if run.get("pipeline") in {"warlog", "cwl"}:
             context = load_context(run["run_id"])
-            if "recovery_requests" in context and (
+            if is_recovery(context) and (
                 run["stage"] not in {"STARTED", "EXTRACTED"} or context["reserved_batches"]
             ):
                 return result(run["run_id"], "prepare")
@@ -174,7 +185,7 @@ def prepare(args):
                 "DEADLINE",
                 "La fecha límite del ciclo se ha excedido",
             )
-            if "recovery_requests" in context:
+            if is_recovery(context):
                 finalize_recovery_batch(context, interrupted=True)
             runs = pending_runs()
 
@@ -213,7 +224,7 @@ def prepare(args):
                 try:
                     from scripts.tracking.recovery_requests import finalize_run_request
 
-                    if "recovery_requests" in context:
+                    if is_recovery(context):
                         if not reopen_recovery(context):
                             finalize_recovery_batch(context, interrupted=True)
                     else:
@@ -289,7 +300,7 @@ def extract(run, context):
 
         else:
 
-            if flow == "cwl":
+            if flow == "cwl" and not context.get("cwl_recovery_requests"):
 
                 from scripts.common.remote_cwl import (
                     restore_baseline,
@@ -333,7 +344,12 @@ def export(run, context):
 
         restore_batches(context)
 
-    FLOWS[run["pipeline"]].export_cycle(context)
+    if run["pipeline"] == "cwl" and context.get("cwl_recovery_requests"):
+        from scripts.orchestration import cwl_recovery
+
+        cwl_recovery.export_cycle(context)
+    else:
+        FLOWS[run["pipeline"]].export_cycle(context)
 
     advance_run(
         run["run_id"],
@@ -439,7 +455,11 @@ def finalize(run, context):
     if not context.get("historical") and get_batches(run_id):
         sync_tracking()
 
-    if remote_enabled() and flow == "cwl":
+    if (
+        remote_enabled()
+        and flow == "cwl"
+        and not context.get("cwl_recovery_requests")
+    ):
 
         from scripts.common.remote_cwl import (
             confirm_season,
@@ -447,7 +467,11 @@ def finalize(run, context):
 
         confirm_season(context)
 
-    if flow == "warlog" and "recovery_requests" in context:
+    if (
+        flow == "warlog" and "recovery_requests" in context
+    ) or (
+        flow == "cwl" and context.get("cwl_recovery_requests")
+    ):
         finalize_recovery_batch(context)
 
     advance_run(
@@ -533,7 +557,7 @@ def process_step(args):
         )
 
     context = checked_context(run)
-    batch_recovery = "recovery_requests" in context
+    batch_recovery = is_recovery(context)
     durable_export = run["stage"] not in {"STARTED", "EXTRACTED"} or bool(context.get("reserved_batches"))
 
     from scripts.common.calendar import utc_now
@@ -556,7 +580,7 @@ def process_step(args):
             "DEADLINE",
             "La fecha límite del ciclo se ha excedido",
         )
-        if "recovery_requests" in context:
+        if is_recovery(context):
             if not reopen_recovery(context):
                 finalize_recovery_batch(context, interrupted=True)
         raise RuntimeError(
@@ -574,7 +598,7 @@ def process_step(args):
                 "ATTEMPTS",
                 "El ciclo alcanzó su máximo de intentos",
             )
-            if "recovery_requests" in context:
+            if is_recovery(context):
                 if not reopen_recovery(context):
                     finalize_recovery_batch(context, interrupted=True)
             raise RuntimeError(
@@ -732,8 +756,8 @@ def main():
             if args.flow != "warlog" or not args.historical_month:
                 parser.error("El histórico requiere --flow warlog y --historical-month")
         elif args.mode == "recovery":
-            if args.flow != "warlog":
-                parser.error("La recuperación requiere --flow warlog")
+            if args.flow not in {"warlog", "cwl"}:
+                parser.error("La recuperación requiere --flow warlog o cwl")
         elif args.historical_month or args.historical_end_month or args.dry_run:
             parser.error("La consulta histórica requiere --mode historical")
 

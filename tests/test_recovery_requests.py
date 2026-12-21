@@ -24,6 +24,18 @@ class TestRegistrationSql(unittest.TestCase):
 
         self.assertIn("'2026-11' AS months_to", sql)
 
+    def test_cwl_registration_keeps_one_row_per_clan_and_kind(self):
+        sql = recovery_requests.registration_sql("#AAA", "2026-09", kind="cwl")
+
+        self.assertIn("ccwl-AAA", sql)
+        self.assertIn("'cwl' AS kind", sql)
+        self.assertIn("coalesce(t.kind, 'warlog') = src.kind", sql)
+        self.assertIn("clan_tag, kind, request_status", sql)
+
+    def test_unknown_kind_is_rejected(self):
+        with self.assertRaises(ValueError):
+            recovery_requests.registration_sql("#AAA", "2026-09", kind="other")
+
 
 class TestClaimSql(unittest.TestCase):
     def test_claim_is_guarded_and_bounded(self):
@@ -57,6 +69,11 @@ class TestClaimSql(unittest.TestCase):
     def test_claim_requires_owner_and_expiry(self):
         with self.assertRaises(ValueError):
             recovery_requests.claim_requests(limit=1)
+
+    def test_claim_filters_by_kind(self):
+        sql = recovery_requests.claim_sql(5, "run-1", "2026-12-21T00:00:00+00:00", kind="cwl")
+
+        self.assertIn("coalesce(kind, 'warlog') = 'cwl'", sql)
 
 
 class TestReleaseExpiredRequests(unittest.TestCase):

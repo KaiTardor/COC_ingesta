@@ -46,12 +46,16 @@ const activateClan = (catalog) => `
   )
 `;
 
-const registerRecovery = (catalog, lookback) => `
+const RECOVERY_PREFIX = { warlog: "chw", cwl: "ccwl" };
+
+const cwlRecoveryEnabled = (env) => String(env.COC_CWL_RECOVERY_ENABLED ?? "false") === "true";
+
+const registerRecovery = (catalog, lookback, kind = "warlog") => `
   MERGE INTO ${catalog}.control.clan_war_recovery_requests AS t
   USING (
     SELECT
-      concat('chw-', upper(replace(:clan_tag, '#', ''))) AS request_id,
-      :clan_tag AS clan_tag, 'QUEUED' AS request_status, 'pending' AS recovery_status,
+      concat('${RECOVERY_PREFIX[kind]}-', upper(replace(:clan_tag, '#', ''))) AS request_id,
+      :clan_tag AS clan_tag, '${kind}' AS kind, 'QUEUED' AS request_status, 'pending' AS recovery_status,
       1 AS priority, null AS not_before_at, cast(:started_at AS timestamp) AS activation_started_at,
       date_format(add_months(cast(:started_at AS timestamp), -${lookback}), 'yyyy-MM') AS months_from,
       date_format(add_months(cast(:started_at AS timestamp), -1), 'yyyy-MM') AS months_to,
@@ -61,7 +65,7 @@ const registerRecovery = (catalog, lookback) => `
       null AS run_id, null AS claim_expires_at, null AS last_recovered_month,
       current_timestamp() AS created_at, current_timestamp() AS updated_at
   ) AS s
-  ON t.clan_tag = s.clan_tag
+  ON t.clan_tag = s.clan_tag AND coalesce(t.kind, 'warlog') = s.kind
   WHEN MATCHED AND :reopen = 'true' AND t.request_status IN ('DONE', 'EXPIRED')
     AND coalesce(t.activation_started_at, t.created_at) < s.activation_started_at
     THEN UPDATE SET request_status = 'QUEUED', recovery_status = 'pending',
@@ -69,11 +73,11 @@ const registerRecovery = (catalog, lookback) => `
       run_id = null, claim_expires_at = null, not_before_at = null, next_attempt_at = null,
       last_error_code = null, last_error_message = null, updated_at = s.updated_at
   WHEN NOT MATCHED THEN INSERT (
-    request_id, clan_tag, request_status, recovery_status, priority,
+    request_id, clan_tag, kind, request_status, recovery_status, priority,
     activation_started_at, months_from, months_to, max_requests,
     max_429_retries, attempt_count, created_at, updated_at
   ) VALUES (
-    s.request_id, s.clan_tag, s.request_status, s.recovery_status,
+    s.request_id, s.clan_tag, s.kind, s.request_status, s.recovery_status,
     s.priority, s.activation_started_at, s.months_from, s.months_to,
     s.max_requests, s.max_429_retries, s.attempt_count,
     s.created_at, s.updated_at
@@ -144,15 +148,23 @@ async function activate(env, tag, startedAt, reopen = false) {
     };
 
     if (await runStatement(activateClan(catalog))) {
-      let registered = false;
-      for (let attempt = 0; attempt < 3 && !registered; attempt++) {
-        try {
-          registered = await runStatement(registerRecovery(catalog, recoveryLookback(env)), [
-            { name: "reopen", value: String(reopen) },
-          ]);
-        } catch { registered = false; }
-      }
-      return json({ status: "active", clan_tag: tag, recovery: registered ? "registered" : "pending" });
+      const register = async (kind) => {
+        let registered = false;
+        for (let attempt = 0; attempt < 3 && !registered; attempt++) {
+          try {
+            registered = await runStatement(registerRecovery(catalog, recoveryLookback(env), kind), [
+              { name: "reopen", value: String(reopen) },
+            ]);
+          } catch { registered = false; }
+        }
+        return registered;
+      };
+      const registered = await register("warlog");
+      const cwlEnabled = cwlRecoveryEnabled(env);
+      const cwlRegistered = cwlEnabled ? await register("cwl") : null;
+      const body = { status: "active", clan_tag: tag, recovery: registered ? "registered" : "pending" };
+      if (cwlEnabled) body.cwl_recovery = cwlRegistered ? "registered" : "pending";
+      return json(body);
     }
   } catch {
     return json({ status: "retry", upstream }, 503);

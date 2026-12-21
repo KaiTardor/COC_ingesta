@@ -75,6 +75,12 @@ def request_budget(usage: RequestUsage) -> Iterator[RequestUsage]:
         _request_usage.reset(token)
 
 
+def current_usage():
+    """Presupuesto de peticiones activo en este contexto, si lo hay."""
+
+    return _request_usage.get()
+
+
 def normalize_tag(value, strict=False, require_prefix=False):
     if not isinstance(value, str):
         raise ValueError(f"Tag no válido: {value!r}")
