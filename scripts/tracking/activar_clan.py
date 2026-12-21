@@ -192,7 +192,8 @@ def cwl_recovery_enabled():
     return os.getenv("COC_CWL_RECOVERY_ENABLED", "false").strip().lower() == "true"
 
 
-def activate_clans(tags, manual=False, execute=False, recovery="both"):
+def activate_clans(tags, manual=False, execute=False, recovery="both",
+                   months_from=None, months_to=None):
     if recovery not in {"both", "normal", "cwl"}:
         raise ValueError("Modalidad de recuperación no válida")
     if isinstance(tags, str):
@@ -233,11 +234,11 @@ def activate_clans(tags, manual=False, execute=False, recovery="both"):
     from scripts.tracking.recovery_requests import register_requests
 
     if recovery in {"both", "normal"}:
-        register_requests(tags)
+        register_requests(tags, months_from=months_from, months_to=months_to)
 
     if recovery in {"both", "cwl"}:
         if cwl_recovery_enabled():
-            register_requests(tags, kind="cwl")
+            register_requests(tags, months_from=months_from, months_to=months_to, kind="cwl")
         else:
             print("Aviso: recuperación CWL deshabilitada (COC_CWL_RECOVERY_ENABLED)")
 
@@ -287,6 +288,16 @@ def main():
         help="Modalidad de recuperación a registrar",
     )
 
+    parser.add_argument(
+        "--months-from",
+        help="Primer mes cerrado a recuperar (YYYY-MM); amplía la ventana manualmente",
+    )
+
+    parser.add_argument(
+        "--months-to",
+        help="Último mes cerrado a recuperar (YYYY-MM)",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -297,6 +308,8 @@ def main():
             manual=args.manual,
             execute=args.execute,
             recovery=args.recovery,
+            months_from=args.months_from,
+            months_to=args.months_to,
         )
 
     except Exception as error:

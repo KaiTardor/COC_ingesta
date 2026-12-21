@@ -33,6 +33,16 @@ on:
         default: both
         required: true
 
+      months_from:
+        description: Optional first closed month to recover (YYYY-MM)
+        default: ''
+        required: false
+
+      months_to:
+        description: Optional last closed month to recover (YYYY-MM)
+        default: ''
+        required: false
+
 permissions:
   contents: read
 
@@ -61,6 +71,8 @@ jobs:
       APPLY_CHANGES: ${{ inputs.execute }}
       RECOVERY_MODE: ${{ inputs.recovery }}
       COC_CWL_RECOVERY_ENABLED: ${{ vars.COC_CWL_RECOVERY_ENABLED || 'false' }}
+      MONTHS_FROM: ${{ inputs.months_from || '' }}
+      MONTHS_TO: ${{ inputs.months_to || '' }}
 
     steps:
       - name: Checkout repository
@@ -113,5 +125,12 @@ jobs:
           fi
 
           args+=(--recovery "$RECOVERY_MODE")
+
+          if [[ -n "$MONTHS_FROM" ]]; then
+            args+=(--months-from "$MONTHS_FROM")
+          fi
+          if [[ -n "$MONTHS_TO" ]]; then
+            args+=(--months-to "$MONTHS_TO")
+          fi
 
           python -m scripts.tracking.activar_clan "${args[@]}"
