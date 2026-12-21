@@ -99,6 +99,20 @@ def extract(context):
             ):
                 break
 
+            # Cobertura persistente (Databricks) antes de consultar ClashKing:
+            # temporadas completas no se vuelven a descargar.
+            missing = []
+            for season in request["months"]:
+                current = coverage.get((tag, season), 0)
+                if current >= clashk_cwl.DEFAULT_ROUNDS:
+                    expected[f"{tag}|{season}"] = current
+                else:
+                    missing.append(season)
+            if not missing:
+                attempted.append(tag)
+                save_context(context)
+                continue
+
             try:
                 available = clashk_cwl.seasons(tag, client)
             except clashk_cwl.SeasonUnavailable:
@@ -112,6 +126,10 @@ def extract(context):
             save_context(context)
 
             for season in request["months"]:
+                current = coverage.get((tag, season), 0)
+                if current >= clashk_cwl.DEFAULT_ROUNDS:
+                    continue
+
                 if season not in available:
                     unavailable.setdefault(tag, {})[season] = "not_listed"
                     continue
@@ -151,12 +169,16 @@ def extract(context):
 
                 # La cobertura esperada se calcula con el estado individual
                 # de cada guerra (warEnded), no con el estado agregado.
-                expected[f"{tag}|{season}"] = len(clashk_cwl.finished_war_tags(payload))
-                if coverage.get((tag, season), 0) >= expected[f"{tag}|{season}"]:
+                finished = clashk_cwl.finished_war_tags(payload)
+                expected[f"{tag}|{season}"] = len(finished)
+                if current >= len(finished):
                     continue
 
                 try:
-                    summary = clashk_cwl.capture_group(tag, season, _season_root(context, season), client, payload=payload)
+                    summary = clashk_cwl.capture_group(
+                        tag, season, _season_root(context, season), client, payload=payload,
+                        finished_war_tags=finished,
+                    )
                 except clashk_cwl.SeasonUnavailable:
                     unavailable.setdefault(tag, {})[season] = "provider_404"
                 except clashk_cwl.ProviderAccessDenied as error:
