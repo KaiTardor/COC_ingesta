@@ -212,31 +212,43 @@ def finalize_recovery_batch(context, *, interrupted=False):
     from scripts.orchestration.run_context import resolve_data_path
     from scripts.tracking.recovery_requests import classify_captures, finalize_batch_requests
 
-    root = resolve_data_path(context["capture_root"])
-    attempted = set(context["recovery_attempted"])
     outcomes = []
-    for request in context["recovery_requests"]:
-        tag = request["clan_tag"]
-        if tag not in attempted:
-            status, last_month = "pending", None
-        elif interrupted:
-            status, last_month = "temporary_failure", None
-        else:
-            status, last_month = classify_captures(root, request["months"], tag)
-        outcomes.append((request["request_id"], status, last_month, tag in attempted))
+    if context.get("recovery_requests"):
+        root = resolve_data_path(context["capture_root"])
+        attempted = set(context["recovery_attempted"])
+        for request in context["recovery_requests"]:
+            tag = request["clan_tag"]
+            if tag not in attempted:
+                status, last_month = "pending", None
+            elif interrupted:
+                status, last_month = "temporary_failure", None
+            else:
+                status, last_month = classify_captures(root, request["months"], tag)
+            outcomes.append((request["request_id"], status, last_month, tag in attempted))
+
+    if context.get("cwl_recovery_requests"):
+        from scripts.orchestration import cwl_recovery
+
+        outcomes += cwl_recovery.classify(context, interrupted=interrupted)
+
     finalize_batch_requests(context["run_id"], outcomes)
 
 
 def settle_recovery(context):
     """Settle the batch once, after Bronze and before the Gold build."""
-    if "recovery_requests" not in context or context.get("recovery_settled"):
+    if not (context.get("recovery_requests") or context.get("cwl_recovery_requests")):
+        return False
+    if context.get("recovery_settled"):
         return False
     finalize_recovery_batch(context)
-    attempted = set(context["recovery_attempted"])
+    attempted = set(context.get("recovery_attempted") or [])
+    cwl_attempted = set(context.get("cwl_attempted") or [])
     context["recovery_settled"] = True
     context["recovery_settled_ids"] = sorted(
-        request["request_id"] for request in context["recovery_requests"]
-        if request["clan_tag"] in attempted
+        [request["request_id"] for request in context.get("recovery_requests") or []
+         if request["clan_tag"] in attempted]
+        + [request["request_id"] for request in context.get("cwl_recovery_requests") or []
+           if request["clan_tag"] in cwl_attempted]
     )
     save_context(context)
     return True
@@ -288,6 +300,7 @@ def prepare_recovery(args, result):
 
     if not recovery_due(
         interval_hours=getattr(args, "recovery_interval_hours", 0),
+        kinds=("warlog",),
     ):
         return {
             "action": "prepare",

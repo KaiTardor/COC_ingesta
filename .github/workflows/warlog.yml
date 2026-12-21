@@ -53,3 +53,23 @@ jobs:
       max_requests: ${{ fromJSON(vars.COC_RECOVERY_MAX_REQUESTS || '3000') }}
       max_429_retries: 2
     secrets: inherit
+
+  # La recuperación CWL corre en su propio run (misma cola y mismos límites)
+  # aunque la recuperación normal falle: una modalidad no bloquea a la otra.
+  recovery-cwl:
+    needs: recovery
+    if: >-
+      always()
+      && ((github.event_name == 'workflow_dispatch'
+        && (inputs.environment == 'DEV' || inputs.environment == 'PRO'))
+      || (github.event_name == 'schedule'
+        && vars.COC_RECOVERY_SCHEDULE_ENABLED == 'true'))
+    uses: ./.github/workflows/pipeline.yml
+    with:
+      environment: ${{ github.event_name == 'schedule' && 'PRO' || inputs.environment }}
+      flow: cwl
+      mode: recovery
+      max_clans: ${{ fromJSON(format('{0}', inputs.recovery_max_clans || vars.COC_RECOVERY_MAX_CLANS || '50')) }}
+      max_requests: ${{ fromJSON(vars.COC_RECOVERY_MAX_REQUESTS || '3000') }}
+      max_429_retries: 2
+    secrets: inherit

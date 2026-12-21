@@ -114,6 +114,11 @@ def start_cycle(month, root, previous, mode, budget, cap):
 
 
 def extract_cycle(context):
+    if context.get("cwl_recovery_requests"):
+        from scripts.orchestration import cwl_recovery
+
+        return cwl_recovery.extract(context)
+
     root = resolve_data_path(
         context["capture_root"]
     )

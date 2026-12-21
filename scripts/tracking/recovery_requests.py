@@ -12,6 +12,21 @@ from scripts.common.config import CATALOG
 
 TABLE = f"{CATALOG}.control.clan_war_recovery_requests"
 
+# Una solicitud por clan y modalidad. Las filas antiguas no tienen la
+# columna kind y se consideran de guerras normales.
+KINDS = ("warlog", "cwl")
+REQUEST_PREFIX = {"warlog": "chw", "cwl": "ccwl"}
+
+
+def request_kind(kind):
+    if kind not in KINDS:
+        raise ValueError(f"Modalidad no válida: {kind!r}")
+    return kind
+
+
+def kind_condition(kind, column="kind"):
+    return f"coalesce({column}, 'warlog') = '{request_kind(kind)}'"
+
 # Ventana de meses cerrados que recupera una activación. Es solo la
 # ventana reciente a rellenar, no el histórico completo de ClanReport.
 RECOVERY_LOOKBACK_MONTHS = 3
@@ -34,8 +49,9 @@ def recovery_lookback_months():
 
 
 def registration_sql(clan_tag, months_from, months_to=None, max_requests=3000,
-                     max_429_retries=2, priority=1):
-    request_id = f"chw-{clan_tag[1:].upper()}"
+                     max_429_retries=2, priority=1, kind="warlog"):
+    kind = request_kind(kind)
+    request_id = f"{REQUEST_PREFIX[kind]}-{clan_tag[1:].upper()}"
 
     return f"""
 MERGE INTO {TABLE} t
@@ -43,6 +59,7 @@ USING (
     SELECT
         '{request_id}' AS request_id,
         '{clan_tag}' AS clan_tag,
+        '{kind}' AS kind,
         'QUEUED' AS request_status,
         'pending' AS recovery_status,
         {priority} AS priority,
@@ -64,14 +81,14 @@ USING (
         current_timestamp() AS created_at,
         current_timestamp() AS updated_at
 ) src
-ON t.clan_tag = src.clan_tag
+ON t.clan_tag = src.clan_tag AND coalesce(t.kind, 'warlog') = src.kind
 WHEN MATCHED THEN UPDATE SET t.updated_at = t.updated_at
 WHEN NOT MATCHED THEN INSERT (
-    request_id, clan_tag, request_status, recovery_status, priority,
+    request_id, clan_tag, kind, request_status, recovery_status, priority,
     activation_started_at, months_from, months_to, max_requests, max_429_retries,
     attempt_count, created_at, updated_at
 ) VALUES (
-    src.request_id, src.clan_tag, src.request_status, src.recovery_status,
+    src.request_id, src.clan_tag, src.kind, src.request_status, src.recovery_status,
     src.priority, src.activation_started_at, src.months_from, src.months_to,
     src.max_requests, src.max_429_retries, src.attempt_count,
     src.created_at, src.updated_at
@@ -83,7 +100,7 @@ REGISTRATION_RETRIES = 10
 
 
 def register_request(clan_tag, months_from, months_to=None, max_requests=3000,
-                     max_429_retries=2, priority=1):
+                     max_429_retries=2, priority=1, kind="warlog"):
     """Registra la solicitud si aún no existe (idempotente por clan).
 
     Dos activaciones concurrentes del mismo clan pueden chocar en el
@@ -98,6 +115,7 @@ def register_request(clan_tag, months_from, months_to=None, max_requests=3000,
         max_requests=max_requests,
         max_429_retries=max_429_retries,
         priority=priority,
+        kind=kind,
     )
 
     from scripts.common.databricks import execute_sql
@@ -129,7 +147,7 @@ CLAIM_COLUMNS = (
 MAX_REQUEST_ATTEMPTS = 3
 
 
-def claim_sql(limit, run_id, claim_expires_at, *, charge_attempt=True):
+def claim_sql(limit, run_id, claim_expires_at, *, charge_attempt=True, kind="warlog"):
     """Reclama hasta limit solicitudes QUEUED en una sola sentencia.
 
     El UPDATE exterior repite la condición request_status = 'QUEUED',
@@ -152,6 +170,7 @@ def claim_sql(limit, run_id, claim_expires_at, *, charge_attempt=True):
         SELECT request_id
         FROM {TABLE}
         WHERE request_status = 'QUEUED'
+          AND {kind_condition(kind)}
           AND (not_before_at IS NULL OR not_before_at <= current_timestamp())
          ORDER BY priority, created_at, request_id
         LIMIT {int(limit)}
@@ -170,7 +189,8 @@ def claimed_rows_sql(run_id):
     """
 
 
-def claim_requests(limit=1, run_id=None, claim_expires_at=None, *, charge_attempt=True):
+def claim_requests(limit=1, run_id=None, claim_expires_at=None, *, charge_attempt=True,
+                   kind="warlog"):
     """Ejecuta la reclamación y devuelve las filas reclamadas."""
 
     if not run_id or not claim_expires_at:
@@ -178,7 +198,8 @@ def claim_requests(limit=1, run_id=None, claim_expires_at=None, *, charge_attemp
 
     from scripts.common.databricks import execute_sql
 
-    execute_sql(claim_sql(limit, run_id, claim_expires_at, charge_attempt=charge_attempt))
+    execute_sql(claim_sql(limit, run_id, claim_expires_at, charge_attempt=charge_attempt,
+                          kind=kind))
 
     rows = execute_sql(claimed_rows_sql(run_id))
 
@@ -265,6 +286,7 @@ def pending_reconciliations_sql(days=RECONCILE_DAYS, limit=RECONCILE_LIMIT):
           SELECT 1
           FROM {TABLE} r
           WHERE r.clan_tag = t.clan_tag
+            AND {kind_condition("warlog", "r.kind")}
       )
     ORDER BY t.clan_tag
     LIMIT {int(limit)}
@@ -305,7 +327,7 @@ def default_month_window(now=None, lookback=None):
 
 
 def register_requests(tags, months_from=None, months_to=None, max_requests=3000,
-                      max_429_retries=2, priority=1):
+                      max_429_retries=2, priority=1, kind="warlog"):
     """Registra una solicitud por tag (idempotente por clan).
 
     Sin rango explícito se registra una ventana acotada de meses cerrados
@@ -324,6 +346,7 @@ def register_requests(tags, months_from=None, months_to=None, max_requests=3000,
             max_requests=max_requests,
             max_429_retries=max_429_retries,
             priority=priority,
+            kind=kind,
         )
 
 
@@ -460,12 +483,17 @@ def reopen_request_sql(clan_tag):
     """
 
 
-def recovery_due(interval_hours=24):
+def recovery_due(interval_hours=24, kinds=KINDS):
     """True si hay trabajo en cola y la última recuperación no es reciente.
 
     Reserva como máximo una ejecución de recuperación por intervalo,
-    para que la ingesta ordinaria conserve la prioridad.
+    para que la ingesta ordinaria conserve la prioridad. Con varias
+    modalidades se considera pendiente cualquiera de ellas, de modo que
+    una no quede bloqueada por la otra.
     """
+
+    kinds = tuple(request_kind(kind) for kind in kinds)
+    kind_filter = " OR ".join(kind_condition(kind) for kind in kinds)
 
     from scripts.common.databricks import execute_sql
 
@@ -473,6 +501,7 @@ def recovery_due(interval_hours=24):
         SELECT count(*)
         FROM {TABLE}
         WHERE request_status = 'QUEUED'
+          AND ({kind_filter})
           AND (not_before_at IS NULL OR not_before_at <= current_timestamp())
     """)
 
@@ -485,6 +514,7 @@ def recovery_due(interval_hours=24):
         SELECT count(*)
         FROM {TABLE}
         WHERE last_attempt_at IS NOT NULL
+          AND ({kind_filter})
           AND last_attempt_at > current_timestamp() - INTERVAL {int(interval_hours)} HOURS
     """)
 
@@ -558,7 +588,7 @@ def finalize_batch_requests(run_id, outcomes):
            AND t.request_status = 'RUNNING'
         WHEN MATCHED THEN UPDATE SET
             t.request_status = CASE
-                WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN 'DONE'
+                WHEN s.recovery_status IN ('recovered', 'inaccessible', 'unavailable') THEN 'DONE'
                 WHEN s.attempted = 1 AND t.attempt_count + 1 >= {MAX_REQUEST_ATTEMPTS} THEN 'EXPIRED'
                 ELSE 'QUEUED'
             END,
@@ -567,7 +597,7 @@ def finalize_batch_requests(run_id, outcomes):
             t.last_attempt_at = CASE WHEN s.attempted = 1 THEN current_timestamp() ELSE t.last_attempt_at END,
             t.last_recovered_month = coalesce(s.last_month, t.last_recovered_month),
             t.run_id = CASE
-                WHEN s.recovery_status IN ('recovered', 'inaccessible') THEN t.run_id
+                WHEN s.recovery_status IN ('recovered', 'inaccessible', 'unavailable') THEN t.run_id
                 WHEN s.attempted = 1 AND t.attempt_count + 1 >= {MAX_REQUEST_ATTEMPTS} THEN t.run_id
                 ELSE NULL
             END,
