@@ -22,6 +22,7 @@ class GoldRetentionTest(unittest.TestCase):
                 notebook_path="notebooks/export_gold", base_parameters={"catalog": "dev_coc"}))
         ]
         self.retention = gold.GoldRetention(self.client, "DEV", "dev_coc", 1, {})
+        self.assertEqual(self.retention.worker, "dev")
         self.refs = gold.References(IDS[7], (ACTIVE, IDS[6]), (ROLLBACK, IDS[1]))
         self.directories = set(IDS)
 
@@ -42,6 +43,7 @@ class GoldRetentionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             gold.GoldRetention(self.client, "DEV", "pro_coc", 1, {})
         pro = gold.GoldRetention(self.client, "PRO", "pro_coc", 1, {})
+        self.assertEqual(pro.worker, "app")
         with patch.object(pro, "inventory", side_effect=self.inventory) as inventory, \
                 patch.object(pro, "valid_snapshot", return_value=True):
             plan = pro.plan(self.refs)
@@ -154,7 +156,7 @@ class WebReferencesTest(unittest.TestCase):
         }
 
         def worker_command(worker, command, action, version=None):
-            self.assertEqual(worker, "clanreport-web-dev")
+            self.assertEqual(worker, "dev")
             return {"status": current, "list": [previous, current],
                     "view": releases.get(version)}[action]
 
@@ -164,8 +166,8 @@ class WebReferencesTest(unittest.TestCase):
         with patch.object(gold, "wrangler", side_effect=worker_command), \
                 patch.object(gold, "hosted", side_effect=[(b"", pointer), (data, manifest)]):
             with self.assertRaisesRegex(ValueError, "ID de snapshot"):
-                gold.web_references("clanreport-web-dev", "DEV", {})
+                gold.web_references("dev", "DEV", {})
             self.assertEqual(
-                gold.web_references("clanreport-web-dev", "DEV", {ROLLBACK: IDS[1]}),
+                gold.web_references("dev", "DEV", {ROLLBACK: IDS[1]}),
                 ((ACTIVE, IDS[6]), (ROLLBACK, IDS[1])),
             )
