@@ -9,7 +9,7 @@ desde su rama correspondiente. Los pasos se aplican exclusivamente a DEV.
 ## Cloudflare
 
 1. En la cuenta de DEV (plan gratuito), crea un widget Turnstile para el
-   hostname `clanreport-web-dev.clanreport.workers.dev`. Guarda por separado
+   hostname `dev.clanreport.workers.dev`. Guarda por separado
    su clave pública y su secreto. Configura un token de Cloudflare con
    permisos de edición de Workers/D1 en la cuenta DEV o autentica Wrangler
    con `npx wrangler login`.
@@ -32,7 +32,7 @@ desde su rama correspondiente. Los pasos se aplican exclusivamente a DEV.
    `COC_DATABRICKS_WAREHOUSE_ID`. El principal de Databricks del **Worker**
    necesita ejecutar SQL y escribir en las dos tablas de control DEV.
    `PUBLIC_SITE_ORIGIN` debe ser exactamente
-   `https://clanreport-web-dev.clanreport.workers.dev`, sin `/` al final.
+   `https://dev.clanreport.workers.dev`, sin `/` al final.
    Si se creó el buzón con el antiguo `schema.sql`, la primera migración
    conserva las filas y la segunda agrega los campos de moderación.
 3. En el environment `cloudflare-dev` de **COC_App**, configura estas

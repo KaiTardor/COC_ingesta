@@ -6,7 +6,7 @@ preview_urls = false
 
 [vars]
 COC_ACTIVATION_CATALOG = "pro_coc"
-PUBLIC_SITE_ORIGIN = "https://clanreport-web.clanreport.workers.dev"
+PUBLIC_SITE_ORIGIN = "https://app.clanreport.workers.dev"
 COC_RECOVERY_LOOKBACK_MONTHS = "3"
 
 [[d1_databases]]
