@@ -29,8 +29,8 @@ TABLES = {
 }
 DEV_TABLES = TABLES | {"clan_tracking_status", "clan_recovery_status"}
 POLICIES = {
-    "DEV": ("dev_coc", "clanreport-web-dev", 3),
-    "PRO": ("pro_coc", "clanreport-web", 5),
+    "DEV": ("dev_coc", "dev", 3),
+    "PRO": ("pro_coc", "app", 5),
 }
 MAX_JSON = 256 * 1024
 
