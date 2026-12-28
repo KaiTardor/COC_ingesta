@@ -238,6 +238,7 @@ jobs:
             --retry-failed
 
       - name: Finalize
+        id: finalize
         if: steps.prepare.outputs.has_work == 'true'
         env:
           RUN_ID: ${{ steps.prepare.outputs.run_id }}
@@ -250,14 +251,15 @@ jobs:
 
       - name: Execution summary
         if: always()
+        env:
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          FINALIZE_OUTCOME: ${{ steps.finalize.outcome }}
         run: |
           python - <<'PY'
           import json
           import os
 
           from pathlib import Path
-
-          path = Path("result.json")
 
           with open(
               os.environ["GITHUB_STEP_SUMMARY"],
@@ -270,18 +272,16 @@ jobs:
                   file=summary,
               )
 
-              if path.exists():
-                  result = json.loads(path.read_text())
-              elif Path("prepare.json").exists():
-                  result = json.loads(
-                      Path("prepare.json").read_text()
-                  )
-              else:
+              if os.environ.get("PREPARE_OUTCOME") != "success":
                   print(
-                      "No se pudo preparar el ciclo.",
+                      "El ciclo no se preparó. Revisa la primera etapa fallida.",
                       file=summary,
                   )
                   raise SystemExit(0)
+
+              finalized = os.environ.get("FINALIZE_OUTCOME") == "success"
+              path = Path("result.json" if finalized else "prepare.json")
+              result = json.loads(path.read_text())
 
               for field in (
                   "run_id",
@@ -307,7 +307,7 @@ jobs:
                       file=summary,
                   )
 
-              if not path.exists():
+              if not finalized:
                   print(
                       "\nNo se dispone de resultado final.",
                       file=summary,
